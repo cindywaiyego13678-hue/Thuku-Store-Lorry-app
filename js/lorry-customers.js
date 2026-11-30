@@ -110,8 +110,13 @@
       <p class="error-text" id="past-err" style="display:none;"></p>
     </div>
 
-    <div class="field"><label>Select customer account</label>
-      <select id="cust-pick" onchange="custPick()"><option value="">— Choose a customer —</option></select></div>
+    <div class="field"><label>Select customer account <span style="font-weight:400; color:var(--muted); font-size:0.8rem;">(type to search)</span></label>
+      <div style="display:flex; gap:8px;">
+        <input type="text" id="cust-pick" list="cust-pick-options" placeholder="Search customer name..." autocomplete="off" style="flex:1;"
+               oninput="custPick()" onchange="custPick()">
+        <button class="secondary" type="button" onclick="custClearPick()" title="Clear">✕</button>
+      </div>
+      <datalist id="cust-pick-options"></datalist></div>
     <div id="cust-owed" style="margin:2px 0 10px; font-weight:800; color:#c0392b;"></div>
     <div id="cust-detail"></div>
     <div id="cust-list"><div class="empty-state">Loading...</div></div>
@@ -377,7 +382,21 @@
     renderAccounts();
   };
 
-  window.custPick = function () { selectedKey = document.getElementById('cust-pick').value; openDay = ''; renderAccounts(); };
+  // Searchable picker: opens the account once the typed name matches a customer exactly
+  window.custPick = function () {
+    const typed = keyOf(document.getElementById('cust-pick').value);
+    const match = accounts.find(a => a.key === typed);
+    if (!match) return;                       // still typing — keep whatever is open
+    if (match.key === selectedKey) return;
+    selectedKey = match.key;
+    openDay = '';
+    renderAccounts();
+  };
+  window.custClearPick = function () {
+    selectedKey = ''; openDay = '';
+    document.getElementById('cust-pick').value = '';
+    renderAccounts();
+  };
   window.custSelectIdx = function (i) {
     if (!accounts[i]) return;
     selectedKey = accounts[i].key;
@@ -601,10 +620,13 @@
 
   function renderAccounts() {
     const pick = document.getElementById('cust-pick');
-    pick.innerHTML = '<option value="">— Choose a customer —</option>' + accounts.map(a =>
-      `<option value="${escapeAttr(a.key)}">${escapeHtml(a.name)} — ${a.balance > 0 ? 'owes ' + money(a.balance) : 'cleared'}</option>`).join('');
-    if (!accounts.find(a => a.key === selectedKey)) selectedKey = '';
-    pick.value = selectedKey;
+    document.getElementById('cust-pick-options').innerHTML = accounts.map(a =>
+      `<option value="${escapeAttr(a.name)}">${a.balance > 0 ? 'owes ' + money(a.balance) : 'cleared'}</option>`).join('');
+    const selAcct = accounts.find(a => a.key === selectedKey);
+    if (!selAcct) selectedKey = '';
+    // Don't overwrite what the person is typing; only sync when an account is open
+    if (selAcct) pick.value = selAcct.name;
+    else if (document.activeElement !== pick) pick.value = '';
 
     const owed = accounts.reduce((s, a) => s + Math.max(a.balance, 0), 0);
     document.getElementById('cust-owed').textContent = accounts.length ? `Total credit owed by all customers: ${money(owed)}` : '';
@@ -614,13 +636,24 @@
 
     const listEl = document.getElementById('cust-list');
     if (!accounts.length) { listEl.innerHTML = '<div class="empty-state">No customer accounts yet. Use + New Delivery or + Add Past Record.</div>'; return; }
-    listEl.innerHTML = `<h4 style="margin:10px 0 6px;">All customers <span style="font-weight:400; color:var(--muted); font-size:0.8rem;">(tap a name to open it, or press Pay to record a payment)</span></h4>
+    const totOrdered = accounts.reduce((s, a) => s + a.delivered, 0);
+    const totPaid = accounts.reduce((s, a) => s + a.paid, 0);
+    const owingCount = accounts.filter(a => a.balance > 0).length;
+    listEl.innerHTML = `<div style="border:2px solid #c0392b; border-radius:8px; padding:10px 14px; margin:10px 0; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div><div style="color:var(--muted); font-size:0.8rem;">Total credit owed by all customers</div>
+          <div style="font-weight:800; font-size:1.4rem; color:#c0392b;">${money(owed)}</div></div>
+        <div style="color:var(--muted); font-size:0.85rem;">${owingCount} customer${owingCount === 1 ? '' : 's'} owing</div>
+      </div>
+      <h4 style="margin:10px 0 6px;">All customers <span style="font-weight:400; color:var(--muted); font-size:0.8rem;">(tap a name to open it, or press Pay to record a payment)</span></h4>
       <div style="overflow-x:auto;"><table>
         <thead><tr><th>Customer</th><th>Ordered</th><th>Paid</th><th>Credit left</th><th></th></tr></thead>
         <tbody>${accounts.map((a, i) => `<tr style="cursor:pointer;${a.key === selectedKey ? ' font-weight:700;' : ''}" onclick="custSelectIdx(${i})">
           <td>${escapeHtml(a.name)}</td><td>${money(a.delivered)}</td><td>${money(a.paid)}</td>
           <td style="color:${a.balance > 0 ? '#c0392b' : '#1a7f37'}; font-weight:700;">${a.balance > 0 ? money(a.balance) : 'Cleared'}</td>
           <td>${a.balance > 0 ? `<button onclick="event.stopPropagation(); custQuickPay(${i})" style="padding:4px 10px; font-size:0.8rem;">Pay</button>` : ''}</td></tr>`).join('')}</tbody>
+        <tfoot><tr style="font-weight:800; border-top:2px solid var(--border, #33455c);">
+          <td>TOTAL</td><td>${money(totOrdered)}</td><td>${money(totPaid)}</td>
+          <td style="color:#c0392b;">${money(owed)}</td><td></td></tr></tfoot>
       </table></div>`;
   }
 
