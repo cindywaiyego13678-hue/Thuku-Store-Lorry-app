@@ -5,6 +5,8 @@
    Balance = total delivered − total paid.
    Pick a customer to see each day's orders, cash / M-Pesa payments and credit,
    and to record a credit payment (shows credit before → after).
+   NEW: a "Pay" button on every row of the All customers list opens a quick
+   popup to record a credit payment (amount, Pay in full, method, date).
    Saving a delivery also takes the stock off the lorry and records the
    sales, so the Profit Report stays correct.
    Customer details (name, phone, location, notes) can be edited with the
@@ -124,6 +126,113 @@
     f.style.display = f.style.display === 'none' ? 'block' : 'none';
     renderItems();
   };
+
+  // ─── QUICK PAY (popup opened from the All customers list) ───
+  let quickKey = '', quickBusy = false;
+  const qp = document.createElement('div');
+  qp.id = 'qp-modal';
+  qp.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center; padding:16px;';
+  qp.innerHTML = `
+    <div class="card" style="width:100%; max-width:380px; margin:0;">
+      <h3 style="margin-top:0;">💳 Record Credit Payment</h3>
+      <p id="qp-name" style="font-weight:700; margin:0 0 2px;"></p>
+      <p style="margin:0 0 12px; color:var(--muted); font-size:0.85rem;">Owes: <b id="qp-owed"></b></p>
+      <div class="field"><label>Amount paid (Ksh)</label>
+        <div style="display:flex; gap:8px;">
+          <input type="number" id="qp-amt" min="0" step="any" placeholder="0" style="flex:1;" oninput="custQuickPreview()">
+          <button class="secondary" type="button" onclick="custQuickFull()" style="white-space:nowrap;">Pay in full</button>
+        </div></div>
+      <div style="display:flex; gap:10px;">
+        <div class="field" style="flex:1;"><label>Paid via</label>
+          <select id="qp-via"><option value="cash">Cash</option><option value="mpesa">M-Pesa</option></select></div>
+        <div class="field" style="flex:1;"><label>Date paid</label><input type="date" id="qp-date"></div>
+      </div>
+      <div id="qp-preview" style="margin:2px 0 10px; font-weight:700;"></div>
+      <div style="display:flex; gap:10px;">
+        <button id="qp-save" onclick="custQuickSave()" style="flex:1;">Save Payment</button>
+        <button class="secondary" onclick="custQuickClose()" style="flex:1;">Cancel</button>
+      </div>
+      <p class="error-text" id="qp-err" style="display:none;"></p>
+    </div>`;
+  document.body.appendChild(qp);
+  document.getElementById('qp-amt').addEventListener('keydown', (e) => { if (e.key === 'Enter') custQuickSave(); });
+
+  window.custQuickPay = function (i) {
+    const a = accounts[i];
+    if (!a || a.balance <= 0) return;
+    quickKey = a.key;
+    document.getElementById('qp-name').textContent = a.name;
+    document.getElementById('qp-owed').textContent = money(a.balance);
+    document.getElementById('qp-amt').value = '';
+    document.getElementById('qp-date').value = todayDateInputValue();
+    document.getElementById('qp-err').style.display = 'none';
+    custQuickPreview();
+    qp.style.display = 'flex';
+    setTimeout(() => document.getElementById('qp-amt').focus(), 50);
+  };
+
+  window.custQuickClose = function () { qp.style.display = 'none'; quickKey = ''; };
+
+  window.custQuickFull = function () {
+    const a = accounts.find(x => x.key === quickKey);
+    if (!a) return;
+    document.getElementById('qp-amt').value = a.balance;
+    custQuickPreview();
+  };
+
+  window.custQuickPreview = function () {
+    const a = accounts.find(x => x.key === quickKey);
+    if (!a) return;
+    const amt = parseFloat(document.getElementById('qp-amt').value) || 0;
+    document.getElementById('qp-preview').innerHTML = amt > 0
+      ? `Credit: ${money(a.balance)} → <span style="color:#1a7f37;">${money(a.balance - amt)}</span>`
+      : '';
+  };
+
+  window.custQuickSave = async function () {
+    if (quickBusy) return;
+    const a = accounts.find(x => x.key === quickKey);
+    if (!a) return;
+    const errEl = document.getElementById('qp-err');
+    const showErr = (m) => { errEl.textContent = m; errEl.style.display = 'block'; };
+    errEl.style.display = 'none';
+
+    const amount = parseFloat(document.getElementById('qp-amt').value);
+    const method = document.getElementById('qp-via').value;
+    const day = document.getElementById('qp-date').value;
+    if (!amount || amount <= 0) return showErr('Enter the amount paid.');
+    if (amount > a.balance) return showErr(`That is more than the credit remaining (${money(a.balance)}).`);
+    if (!day) return showErr('Pick the date paid.');
+    if (!navigator.onLine) return showErr('Recording a payment needs internet.');
+
+    const [y, m, d] = day.split('-').map(Number);
+    const now = new Date();
+    const createdAt = new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds()).toISOString();
+
+    quickBusy = true;
+    document.getElementById('qp-save').disabled = true;
+    const { error } = await supabaseClient.from('lorry_customer_ledger').insert([{
+      customer_name: a.name, location: a.location || null,
+      entry_type: 'payment', amount, method, paid_at_order: false,
+      staff_id: currentStaff.id, created_at: createdAt
+    }]);
+    quickBusy = false;
+    document.getElementById('qp-save').disabled = false;
+    if (error) return showErr('Error: ' + error.message);
+
+    const left = a.balance - amount;
+    custQuickClose();
+    await loadCustomers();
+    custToast(`✅ ${money(amount)} from ${a.name} — ${left > 0 ? money(left) + ' still owed' : 'account cleared'}`);
+  };
+
+  function custToast(msg) {
+    const t = document.createElement('div');
+    t.textContent = msg;
+    t.style.cssText = 'position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#0f2137; color:#fff; padding:10px 16px; border-radius:8px; font-weight:700; z-index:1100; max-width:90%; text-align:center;';
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 3500);
+  }
 
   // ─── DELIVERY FORM ───
   function priceFor(r) {
@@ -274,7 +383,8 @@
     selectedKey = accounts[i].key;
     openDay = '';
     renderAccounts();
-    document.getElementById('cust-pick').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const target = document.getElementById('cp-amt') || document.getElementById('cust-pick');
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
   // Entries in order, each with the credit balance before and after it
@@ -504,12 +614,13 @@
 
     const listEl = document.getElementById('cust-list');
     if (!accounts.length) { listEl.innerHTML = '<div class="empty-state">No customer accounts yet. Use + New Delivery or + Add Past Record.</div>'; return; }
-    listEl.innerHTML = `<h4 style="margin:10px 0 6px;">All customers <span style="font-weight:400; color:var(--muted); font-size:0.8rem;">(tap one to open it)</span></h4>
+    listEl.innerHTML = `<h4 style="margin:10px 0 6px;">All customers <span style="font-weight:400; color:var(--muted); font-size:0.8rem;">(tap a name to open it, or press Pay to record a payment)</span></h4>
       <div style="overflow-x:auto;"><table>
-        <thead><tr><th>Customer</th><th>Ordered</th><th>Paid</th><th>Credit left</th></tr></thead>
+        <thead><tr><th>Customer</th><th>Ordered</th><th>Paid</th><th>Credit left</th><th></th></tr></thead>
         <tbody>${accounts.map((a, i) => `<tr style="cursor:pointer;${a.key === selectedKey ? ' font-weight:700;' : ''}" onclick="custSelectIdx(${i})">
           <td>${escapeHtml(a.name)}</td><td>${money(a.delivered)}</td><td>${money(a.paid)}</td>
-          <td style="color:${a.balance > 0 ? '#c0392b' : '#1a7f37'}; font-weight:700;">${a.balance > 0 ? money(a.balance) : 'Cleared'}</td></tr>`).join('')}</tbody>
+          <td style="color:${a.balance > 0 ? '#c0392b' : '#1a7f37'}; font-weight:700;">${a.balance > 0 ? money(a.balance) : 'Cleared'}</td>
+          <td>${a.balance > 0 ? `<button onclick="event.stopPropagation(); custQuickPay(${i})" style="padding:4px 10px; font-size:0.8rem;">Pay</button>` : ''}</td></tr>`).join('')}</tbody>
       </table></div>`;
   }
 
@@ -559,7 +670,7 @@
     if (typeof loadProfitReport === 'function') loadProfitReport();
   };
 
-  // ─── CUSTOMER PAYS CREDIT ───
+  // ─── CUSTOMER PAYS CREDIT (from an open account) ───
   window.custPayPreview = function () {
     const a = accounts.find(x => x.key === selectedKey);
     const el = document.getElementById('cp-preview');
