@@ -92,7 +92,7 @@
     if (!navigator.onLine) { sumEl.innerHTML = '<div class="empty-state">Weekly report needs internet.</div>'; return; }
     sumEl.innerHTML = '<div class="empty-state">Loading...</div>';
 
-    const start = `${from}T00:00:00`, end = `${to}T23:59:59.999`;
+    const start = dayStartISO(from), end = dayEndISO(to);
     const [salesRes, expRes] = await Promise.all([
       supabaseClient.from('lorry_sales')
         .select('quantity, unit_price, unit_cost, store_products(cost)')
@@ -148,9 +148,8 @@
     const amount = Number(document.getElementById('wk-exp-amount').value);
     if (!amount || isNaN(amount) || amount <= 0) { alert('Please enter a valid expense amount.'); return; }
 
-    const now = new Date();
     const [y, m, d] = day.split('-').map(Number);
-    const createdAt = new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds()).toISOString();
+    const createdAt = new Date(y, m - 1, d, 12, 0, 0).toISOString();
 
     const { error } = await supabaseClient.from('expenses').insert([{
       category, description: description || null, amount,
