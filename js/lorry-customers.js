@@ -5,7 +5,7 @@
    Balance = total delivered − total paid.
    Pick a customer to see each day's orders, cash / M-Pesa payments and credit,
    and to record a credit payment (shows credit before → after).
-   NEW: a "Pay" button on every row of the All customers list opens a quick
+   A "Pay" button on every row of the All customers list opens a quick
    popup to record a credit payment (amount, Pay in full, method, date).
    Saving a delivery also takes the stock off the lorry and records the
    sales, so the Profit Report stays correct.
@@ -13,6 +13,13 @@
    ✏️ Edit button on an open account. Needs the `notes` column and an UPDATE
    policy on lorry_customer_ledger.
    Requires lorry-customer-ledger.sql (run once in Supabase).
+
+   UPDATED:
+   - Add Past Record: the order total is optional. Leave it empty and fill
+     "Paid on the order day" to record a payment only (no order row).
+   - A credit payment can be MORE than the credit owed. The extra stays on
+     the account as an "Advance" (negative balance) and is used up by the
+     customer's next delivery.
 ------------------------------------------------------------------- */
 (function () {
   let accounts = [];      // grouped customers
@@ -22,6 +29,9 @@
   let openDay = '';       // day (YYYY-MM-DD) whose entries are open for correction (admin)
 
   const money = (n) => 'Ksh ' + Math.round(Number(n) || 0).toLocaleString();
+  // balance > 0 = owes, balance < 0 = customer has paid in advance
+  const creditText = (n) => n < 0 ? 'Advance ' + money(-n) : money(n);
+  const leftText = (n) => n > 0 ? money(n) + ' still owed' : (n < 0 ? 'advance ' + money(-n) : 'account cleared');
   const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' });
   const keyOf = (name) => (name || '').trim().toLowerCase();
 
@@ -76,10 +86,10 @@
         <input type="text" id="past-name" list="cust-names" placeholder="e.g. Mary Wanjiru" autocomplete="off"></div>
       <datalist id="cust-products"></datalist>
 
-      <h5 style="margin:8px 0 6px;">1. The order</h5>
+      <h5 style="margin:8px 0 6px;">1. The order <span style="font-weight:400; color:var(--muted); font-size:0.8rem;">(customer only paid? leave the order total empty and fill "Paid on the order day")</span></h5>
       <div style="display:flex; gap:10px; flex-wrap:wrap;">
-        <div class="field" style="flex:1; min-width:140px;"><label>Order date *</label><input type="date" id="past-date"></div>
-        <div class="field" style="flex:1; min-width:140px;"><label>Order total (Ksh) *</label>
+        <div class="field" style="flex:1; min-width:140px;"><label>Order / payment date *</label><input type="date" id="past-date"></div>
+        <div class="field" style="flex:1; min-width:140px;"><label>Order total (Ksh) — empty if payment only</label>
           <input type="number" id="past-total-input" min="0" step="any" placeholder="0" oninput="custPastRecalc()"></div>
       </div>
       <details style="margin-bottom:8px;">
@@ -190,7 +200,7 @@
     if (!a) return;
     const amt = parseFloat(document.getElementById('qp-amt').value) || 0;
     document.getElementById('qp-preview').innerHTML = amt > 0
-      ? `Credit: ${money(a.balance)} → <span style="color:#1a7f37;">${money(a.balance - amt)}</span>`
+      ? `Credit: ${money(a.balance)} → <span style="color:#1a7f37;">${creditText(a.balance - amt)}</span>`
       : '';
   };
 
@@ -206,7 +216,7 @@
     const method = document.getElementById('qp-via').value;
     const day = document.getElementById('qp-date').value;
     if (!amount || amount <= 0) return showErr('Enter the amount paid.');
-    if (amount > a.balance) return showErr(`That is more than the credit remaining (${money(a.balance)}).`);
+    // (no upper limit: paying more than the credit is kept as an advance)
     if (!day) return showErr('Pick the date paid.');
     if (!navigator.onLine) return showErr('Recording a payment needs internet.');
 
@@ -228,7 +238,7 @@
     const left = a.balance - amount;
     custQuickClose();
     await loadCustomers();
-    custToast(`✅ ${money(amount)} from ${a.name} — ${left > 0 ? money(left) + ' still owed' : 'account cleared'}`);
+    custToast(`✅ ${money(amount)} from ${a.name} — ${leftText(left)}`);
   };
 
   function custToast(msg) {
@@ -470,7 +480,6 @@
     if (!a) return;
     const dayEntries = a.entries.filter(e => localISO(new Date(e.created_at)) === day);
     const changes = [];
-    let delivered = a.delivered, paid = a.paid;
 
     for (const e of dayEntries) {
       const amt = parseFloat(document.getElementById('cde-amt-' + e.id).value);
@@ -480,7 +489,6 @@
       const newDay = document.getElementById('cde-date-' + e.id).value;
       if (!newDay) { alert('Every entry needs a date.'); return; }
       const diff = amt - Number(e.amount);
-      if (e.entry_type === 'delivery') delivered += diff; else paid += diff;
       const dateChanged = newDay !== day;
       if (diff !== 0 || dateChanged || (viaEl && method !== (e.method || 'cash'))) {
         const patch = { amount: amt };
@@ -494,7 +502,7 @@
       }
     }
     if (!changes.length) { alert('Nothing was changed.'); return; }
-    if (paid > delivered) { alert('After these changes the payments would be more than the total ordered. Check the amounts.'); return; }
+    // (payments may now be more than the total ordered — the extra is shown as an advance)
     if (!navigator.onLine) { alert('Editing needs internet.'); return; }
 
     const results = await Promise.all(changes.map(ch =>
@@ -519,13 +527,13 @@
 
     const dayRows = days.map(d => {
       const change = d.ordered - d.cash - d.mpesa;
-      const prods = d.items.map(i => `${i.qty} × ${escapeHtml(i.name)} @ ${Math.round(i.price).toLocaleString()}`).join('<br>') || (d.ordered ? 'Order — no product details' : '—');
+      const prods = d.items.map(i => `${i.qty} × ${escapeHtml(i.name)} @ ${Math.round(i.price).toLocaleString()}`).join('<br>') || (d.ordered ? 'Order — no product details' : (d.cash || d.mpesa ? 'Payment' : '—'));
       const chg = change > 0 ? `<span style="color:#c0392b;">+${money(change)}<br><small>credit added</small></span>`
         : change < 0 ? `<span style="color:#1a7f37;">−${money(-change)}<br><small>credit reduced</small></span>` : '—';
       return `<tr>
         <td>${fmtDate(d.day + 'T12:00:00')}</td><td>${prods}</td>
         <td>${d.ordered ? money(d.ordered) : '—'}</td><td>${d.cash ? money(d.cash) : '—'}</td><td>${d.mpesa ? money(d.mpesa) : '—'}</td>
-        <td>${chg}</td><td style="font-weight:700;">${money(d.end)}</td>
+        <td>${chg}</td><td style="font-weight:700;">${creditText(d.end)}</td>
         ${canDelete ? `<td><button class="secondary" onclick="custToggleDay('${d.day}')">✎ Fix</button></td>` : ''}</tr>`;
     }).join('');
 
@@ -533,11 +541,12 @@
     const paidTowardCredit = creditPays.reduce((s, t) => s + Number(t.e.amount), 0);
     const payRows = creditPays.map(({ e, before, after }) => `<tr>
       <td>${fmtDate(e.created_at)}</td><td>${e.method === 'mpesa' ? 'M-Pesa' : 'Cash'}</td>
-      <td style="color:#1a7f37; font-weight:700;">−${money(e.amount)}</td><td>${money(before)}</td>
-      <td style="font-weight:700;">${money(after)}</td>
+      <td style="color:#1a7f37; font-weight:700;">−${money(e.amount)}</td><td>${creditText(before)}</td>
+      <td style="font-weight:700;">${creditText(after)}</td>
       ${canDelete ? `<td style="white-space:nowrap;"><button class="secondary" onclick="custEditEntry('${e.id}')">✎</button> <button class="secondary" onclick="custDeleteEntry('${e.id}')">✕</button></td>` : ''}</tr>`).join('');
 
-    const payForm = a.balance > 0 ? `
+    // The payment form is always shown, so an advance can also be recorded on a cleared account
+    const payForm = `
       <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
         <div class="field" style="flex:1; min-width:120px;"><label>Amount paid (Ksh)</label>
           <input type="number" id="cp-amt" min="0" step="any" placeholder="0" oninput="custPayPreview()"></div>
@@ -546,10 +555,9 @@
         <div class="field" style="flex:1; min-width:140px;"><label>Date paid</label>
           <input type="date" id="cp-date" value="${todayDateInputValue()}"></div>
       </div>
-      <div id="cp-preview" style="margin:4px 0 8px; font-weight:700;">Credit now: ${money(a.balance)}</div>
+      <div id="cp-preview" style="margin:4px 0 8px; font-weight:700;">Credit now: ${creditText(a.balance)}</div>
       <button onclick="custPayCredit()" style="width:100%;">Record Credit Payment</button>
-      <p class="error-text" id="cp-err" style="display:none;"></p>`
-      : '<div style="color:#1a7f37; font-weight:700;">✅ No credit outstanding — this account is cleared.</div>';
+      <p class="error-text" id="cp-err" style="display:none;"></p>`;
 
     const allEntries = canDelete ? `<details style="margin-top:10px;"><summary style="cursor:pointer; color:var(--muted); font-size:0.85rem;">All entries (admin — edit or delete a wrong entry)</summary>
       <table style="margin-top:6px;"><tbody>${tl.map(({ e }) => `<tr>
@@ -597,7 +605,7 @@
         ${tile('Total ordered', money(a.delivered))}
         ${tile('Paid — Cash', money(cash))}
         ${tile('Paid — M-Pesa', money(mpesa))}
-        ${tile('Credit remaining', money(a.balance), a.balance > 0 ? '#c0392b' : '#1a7f37')}
+        ${tile(a.balance < 0 ? 'Advance paid' : 'Credit remaining', a.balance < 0 ? money(-a.balance) : money(a.balance), a.balance > 0 ? '#c0392b' : '#1a7f37')}
       </div>
 
       <h4 style="margin:6px 0;">📅 Day by day</h4>
@@ -613,7 +621,7 @@
       ${creditPays.length
         ? `<div style="overflow-x:auto;"><table><thead><tr><th>Date</th><th>Method</th><th>Reduced by</th><th>Credit before</th><th>Credit after</th>${canDelete ? '<th></th>' : ''}</tr></thead><tbody>${payRows}</tbody></table></div>`
         : '<div class="empty-state">No credit payments yet.</div>'}
-      <div style="margin-top:8px; font-weight:800;">Total credit remaining: <span style="color:${a.balance > 0 ? '#c0392b' : '#1a7f37'};">${money(a.balance)}</span></div>
+      <div style="margin-top:8px; font-weight:800;">${a.balance < 0 ? 'Advance on account' : 'Total credit remaining'}: <span style="color:${a.balance > 0 ? '#c0392b' : '#1a7f37'};">${a.balance < 0 ? money(-a.balance) : money(a.balance)}</span></div>
       ${allEntries}
     </div>`;
   }
@@ -621,7 +629,7 @@
   function renderAccounts() {
     const pick = document.getElementById('cust-pick');
     document.getElementById('cust-pick-options').innerHTML = accounts.map(a =>
-      `<option value="${escapeAttr(a.name)}">${a.balance > 0 ? 'owes ' + money(a.balance) : 'cleared'}</option>`).join('');
+      `<option value="${escapeAttr(a.name)}">${a.balance > 0 ? 'owes ' + money(a.balance) : (a.balance < 0 ? 'advance ' + money(-a.balance) : 'cleared')}</option>`).join('');
     const selAcct = accounts.find(a => a.key === selectedKey);
     if (!selAcct) selectedKey = '';
     // Don't overwrite what the person is typing; only sync when an account is open
@@ -649,7 +657,7 @@
         <thead><tr><th>Customer</th><th>Ordered</th><th>Paid</th><th>Credit left</th><th></th></tr></thead>
         <tbody>${accounts.map((a, i) => `<tr style="cursor:pointer;${a.key === selectedKey ? ' font-weight:700;' : ''}" onclick="custSelectIdx(${i})">
           <td>${escapeHtml(a.name)}</td><td>${money(a.delivered)}</td><td>${money(a.paid)}</td>
-          <td style="color:${a.balance > 0 ? '#c0392b' : '#1a7f37'}; font-weight:700;">${a.balance > 0 ? money(a.balance) : 'Cleared'}</td>
+          <td style="color:${a.balance > 0 ? '#c0392b' : '#1a7f37'}; font-weight:700;">${a.balance > 0 ? money(a.balance) : (a.balance < 0 ? 'Advance ' + money(-a.balance) : 'Cleared')}</td>
           <td>${a.balance > 0 ? `<button onclick="event.stopPropagation(); custQuickPay(${i})" style="padding:4px 10px; font-size:0.8rem;">Pay</button>` : ''}</td></tr>`).join('')}</tbody>
         <tfoot><tr style="font-weight:800; border-top:2px solid var(--border, #33455c);">
           <td>TOTAL</td><td>${money(totOrdered)}</td><td>${money(totPaid)}</td>
@@ -710,8 +718,8 @@
     if (!a || !el) return;
     const amt = parseFloat(document.getElementById('cp-amt').value) || 0;
     el.innerHTML = amt > 0
-      ? `Credit: ${money(a.balance)} → <span style="color:#1a7f37;">${money(a.balance - amt)}</span> (reduced by ${money(amt)})`
-      : `Credit now: ${money(a.balance)}`;
+      ? `Credit: ${creditText(a.balance)} → <span style="color:#1a7f37;">${creditText(a.balance - amt)}</span> (reduced by ${money(amt)})`
+      : `Credit now: ${creditText(a.balance)}`;
   };
 
   window.custPayCredit = async function () {
@@ -725,7 +733,7 @@
     const method = document.getElementById('cp-via').value;
     const day = document.getElementById('cp-date').value;
     if (!amount || amount <= 0) return showErr('Enter the amount paid.');
-    if (amount > a.balance) return showErr(`That is more than the credit remaining (${money(a.balance)}).`);
+    // (no upper limit: paying more than the credit is kept as an advance)
     if (!day) return showErr('Pick the date paid.');
     if (!navigator.onLine) return showErr('Recording a payment needs internet.');
 
@@ -738,8 +746,9 @@
     }]);
     if (error) return showErr('Error: ' + error.message);
 
+    const left = a.balance - amount;
     await loadCustomers();
-    alert(`✅ ${money(amount)} received from ${a.name}. Credit remaining: ${money(a.balance - amount)}.`);
+    alert(`✅ ${money(amount)} received from ${a.name}. ${left > 0 ? 'Credit remaining: ' + money(left) + '.' : (left < 0 ? 'Advance on account: ' + money(-left) + '.' : 'Account cleared.')}`);
   };
 
   // Fix a typo: change the amount, method or date of an entry (admin)
@@ -766,9 +775,7 @@
     if (dayAns === null) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dayAns.trim())) { alert('Use the format YYYY-MM-DD, e.g. 2026-11-18.'); return; }
 
-    const delivered = acct.delivered + (isDel ? amount - Number(entry.amount) : 0);
-    const paid = acct.paid + (isDel ? 0 : amount - Number(entry.amount));
-    if (paid > delivered) { alert('Payments cannot be more than the total ordered. Check the amount.'); return; }
+    // (payments may now be more than the total ordered — the extra is shown as an advance)
     if (isDel && entry.items && entry.items.length && !confirm('This order has a product list. Only the total will change — the product list stays as it is. Continue?')) return;
     if (!navigator.onLine) { alert('Editing needs internet.'); return; }
 
@@ -853,9 +860,19 @@
     const total = parseFloat(document.getElementById('past-total-input').value) || 0;
     const paidDay = parseFloat(document.getElementById('past-del-paid').value) || 0;
     const later = pastPays().reduce((s, p) => s + (p.amount > 0 ? p.amount : 0), 0);
-    const afterDay = total - paidDay, remaining = afterDay - later;
-    document.getElementById('past-credit').textContent = money(afterDay);
+    const creditEl = document.getElementById('past-credit');
     const rem = document.getElementById('past-remaining');
+
+    // Payment only (no order total): it just reduces the credit the customer already has
+    if (total <= 0 && (paidDay > 0 || later > 0)) {
+      creditEl.textContent = '— (no order)';
+      rem.textContent = 'Payment only: reduces credit by ' + money(paidDay + later);
+      rem.style.color = '#1a7f37';
+      return;
+    }
+
+    const afterDay = total - paidDay, remaining = afterDay - later;
+    creditEl.textContent = money(afterDay);
     rem.textContent = money(remaining);
     rem.style.color = remaining < 0 ? '#c0392b' : (remaining === 0 ? '#1a7f37' : '#c0392b');
   };
@@ -867,26 +884,27 @@
 
     const name = document.getElementById('past-name').value.trim();
     const day = document.getElementById('past-date').value;
-    const total = parseFloat(document.getElementById('past-total-input').value);
+    const total = parseFloat(document.getElementById('past-total-input').value) || 0;
     const paidDay = parseFloat(document.getElementById('past-del-paid').value) || 0;
     const via = document.getElementById('past-del-via').value;
+    const hasOrder = total > 0;
     if (!name) return showErr('Enter the customer name.');
-    if (!day) return showErr('Pick the order date.');
-    if (!total || total <= 0) return showErr('Enter the order total.');
-    if (paidDay < 0 || paidDay > total) return showErr(`Paid on the order day must be between 0 and ${money(total)}.`);
+    if (!day) return showErr('Pick the date.');
 
     const lines = pastLines();
     for (const l of lines) {
       if (!l.name || !l.qty || l.qty <= 0 || isNaN(l.price) || l.price < 0) return showErr('Finish or remove the incomplete product line.');
     }
     const pays = pastPays();
+    if (!hasOrder && !(paidDay > 0) && !pays.length) return showErr('Enter the order total, or the amount the customer paid.');
+    if (hasOrder && (paidDay < 0 || paidDay > total)) return showErr(`Paid on the order day must be between 0 and ${money(total)}.`);
     for (const p of pays) {
       if (!p.day) return showErr('Every credit payment needs a date.');
       if (!p.amount || p.amount <= 0) return showErr('Every credit payment needs an amount.');
-      if (p.day < day) return showErr(`A credit payment is dated before the order date (${formatLedgerDate(day)}).`);
+      if (hasOrder && p.day < day) return showErr(`A credit payment is dated before the order date (${formatLedgerDate(day)}).`);
     }
     const laterTotal = pays.reduce((s, p) => s + p.amount, 0);
-    if (laterTotal > total - paidDay) return showErr(`Credit payments (${money(laterTotal)}) are more than the credit (${money(total - paidDay)}).`);
+    if (hasOrder && laterTotal > total - paidDay) return showErr(`Credit payments (${money(laterTotal)}) are more than the credit (${money(total - paidDay)}).`);
     if (!navigator.onLine) return showErr('Saving needs internet.');
 
     // each entry keeps its chosen day; the current time of day keeps same-day entries in order
@@ -896,11 +914,17 @@
       return new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds() + plusSec).toISOString();
     };
     const common = { customer_name: name, staff_id: currentStaff.id };
-    const rows = [{
-      ...common, entry_type: 'delivery', paid_at_order: false, amount: total, created_at: at(day, 0),
-      items: lines.length ? lines.map(l => ({ name: l.name, qty: l.qty, price: l.price })) : null
-    }];
-    if (paidDay > 0) rows.push({ ...common, entry_type: 'payment', amount: paidDay, method: via, paid_at_order: true, created_at: at(day, 1) });
+    const rows = [];
+    if (hasOrder) {
+      rows.push({
+        ...common, entry_type: 'delivery', paid_at_order: false, amount: total, created_at: at(day, 0),
+        items: lines.length ? lines.map(l => ({ name: l.name, qty: l.qty, price: l.price })) : null
+      });
+      if (paidDay > 0) rows.push({ ...common, entry_type: 'payment', amount: paidDay, method: via, paid_at_order: true, created_at: at(day, 1) });
+    } else if (paidDay > 0) {
+      // payment only: no order row, it simply reduces the customer's existing credit
+      rows.push({ ...common, entry_type: 'payment', amount: paidDay, method: via, paid_at_order: false, created_at: at(day, 1) });
+    }
     pays.slice().sort((x, y) => x.day.localeCompare(y.day)).forEach((p, i) => {
       rows.push({ ...common, entry_type: 'payment', amount: p.amount, method: p.method, paid_at_order: false, created_at: at(p.day, 2 + i) });
     });
@@ -915,7 +939,11 @@
     ['past-total-input', 'past-del-paid'].forEach(id => document.getElementById(id).value = '');
     custPastRecalc();
     await loadCustomers();
-    alert(`✅ Past record saved for ${name} — credit remaining ${money(total - paidDay - laterTotal)}. You can add another order for the same customer.`);
+    if (hasOrder) {
+      alert(`✅ Past record saved for ${name} — credit remaining ${money(total - paidDay - laterTotal)}. You can add another order for the same customer.`);
+    } else {
+      alert(`✅ Payment of ${money(paidDay + laterTotal)} saved for ${name}.`);
+    }
   };
 
   // ─── WIRING ───
