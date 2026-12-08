@@ -120,13 +120,14 @@
       <p class="error-text" id="past-err" style="display:none;"></p>
     </div>
 
-    <div class="field"><label>Select customer account <span style="font-weight:400; color:var(--muted); font-size:0.8rem;">(type to search)</span></label>
+    <div class="field" style="position:relative;"><label>Select customer account <span style="font-weight:400; color:var(--muted); font-size:0.8rem;">(type a name or phone number)</span></label>
       <div style="display:flex; gap:8px;">
-        <input type="text" id="cust-pick" list="cust-pick-options" placeholder="Search customer name..." autocomplete="off" style="flex:1;"
-               oninput="custPick()" onchange="custPick()">
+        <input type="text" id="cust-pick" placeholder="Search by name or phone number..." autocomplete="off" style="flex:1;"
+               oninput="custPick()" onfocus="custPick()" onblur="setTimeout(custPickHide, 200)"
+               onkeydown="if(event.key==='Enter'){event.preventDefault();custPickEnter();}">
         <button class="secondary" type="button" onclick="custClearPick()" title="Clear">✕</button>
       </div>
-      <datalist id="cust-pick-options"></datalist></div>
+      <div id="cust-pick-results" style="display:none; position:absolute; left:0; right:0; z-index:50; max-height:260px; overflow-y:auto; background:var(--card, #0f2137); border:1px solid var(--border, #33455c); border-radius:8px; margin-top:4px; box-shadow:0 6px 18px rgba(0,0,0,0.35);"></div></div>
     <div id="cust-owed" style="margin:2px 0 10px; font-weight:800; color:#c0392b;"></div>
     <div id="cust-detail"></div>
     <div id="cust-list"><div class="empty-state">Loading...</div></div>
@@ -393,18 +394,59 @@
   };
 
   // Searchable picker: opens the account once the typed name matches a customer exactly
+  // Search by name (partial) or phone number (partial; 0712…, 712… and +254712… all match)
+  const digitsOf = (s) => (s || '').replace(/\D/g, '');
+  const phoneMatches = (phone, q) => {
+    const p = digitsOf(phone), d = digitsOf(q);
+    if (!p || d.length < 3) return false;
+    const core = d.replace(/^(254|0)/, '');
+    return p.includes(d) || (core.length >= 3 && p.includes(core));
+  };
+  let pickMatches = [];
+
+  window.custPickHide = function () {
+    const box = document.getElementById('cust-pick-results');
+    if (box) box.style.display = 'none';
+  };
+
   window.custPick = function () {
-    const typed = keyOf(document.getElementById('cust-pick').value);
-    const match = accounts.find(a => a.key === typed);
-    if (!match) return;                       // still typing — keep whatever is open
-    if (match.key === selectedKey) return;
-    selectedKey = match.key;
+    const box = document.getElementById('cust-pick-results');
+    const q = document.getElementById('cust-pick').value.trim().toLowerCase();
+    if (!q) { pickMatches = []; custPickHide(); return; }
+    // the open account's own name is in the box — don't pop the list up for it
+    if (q === selectedKey) { custPickHide(); return; }
+
+    pickMatches = accounts.filter(a => a.key.includes(q) || phoneMatches(a.phone, q)).slice(0, 8);
+    if (!pickMatches.length) {
+      box.innerHTML = '<div style="padding:10px; color:var(--muted); font-size:0.85rem;">No customer found. Phone numbers only match if saved on the account (✏️ Edit).</div>';
+      box.style.display = 'block';
+      return;
+    }
+    box.innerHTML = pickMatches.map(a => `
+      <div onmousedown="event.preventDefault(); custPickSelect('${escapeAttr(a.key)}')"
+           style="padding:8px 10px; cursor:pointer; display:flex; justify-content:space-between; gap:10px; border-bottom:1px solid var(--border, #33455c);">
+        <span><b>${escapeHtml(a.name)}</b>${a.phone ? `<br><small style="color:var(--muted);">📞 ${escapeHtml(a.phone)}</small>` : ''}</span>
+        <span style="white-space:nowrap; font-weight:700; color:${a.balance > 0 ? '#c0392b' : '#1a7f37'};">${a.balance > 0 ? 'owes ' + money(a.balance) : (a.balance < 0 ? 'advance ' + money(-a.balance) : 'cleared')}</span>
+      </div>`).join('');
+    box.style.display = 'block';
+  };
+
+  window.custPickSelect = function (key) {
+    if (!accounts.some(a => a.key === key)) return;
+    selectedKey = key;
     openDay = '';
+    custPickHide();
     renderAccounts();
   };
+
+  window.custPickEnter = function () {
+    if (pickMatches.length) custPickSelect(pickMatches[0].key);
+  };
+
   window.custClearPick = function () {
-    selectedKey = ''; openDay = '';
+    selectedKey = ''; openDay = ''; pickMatches = [];
     document.getElementById('cust-pick').value = '';
+    custPickHide();
     renderAccounts();
   };
   window.custSelectIdx = function (i) {
@@ -628,8 +670,6 @@
 
   function renderAccounts() {
     const pick = document.getElementById('cust-pick');
-    document.getElementById('cust-pick-options').innerHTML = accounts.map(a =>
-      `<option value="${escapeAttr(a.name)}">${a.balance > 0 ? 'owes ' + money(a.balance) : (a.balance < 0 ? 'advance ' + money(-a.balance) : 'cleared')}</option>`).join('');
     const selAcct = accounts.find(a => a.key === selectedKey);
     if (!selAcct) selectedKey = '';
     // Don't overwrite what the person is typing; only sync when an account is open
