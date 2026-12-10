@@ -129,6 +129,25 @@
       </div>
       <div id="cust-pick-results" style="display:none; position:absolute; left:0; right:0; z-index:50; max-height:260px; overflow-y:auto; background:var(--card, #0f2137); border:1px solid var(--border, #33455c); border-radius:8px; margin-top:4px; box-shadow:0 6px 18px rgba(0,0,0,0.35);"></div></div>
     <div id="cust-owed" style="margin:2px 0 10px; font-weight:800; color:#c0392b;"></div>
+
+    <details id="pay-report" ontoggle="if(this.open) custPayReport()" style="border:1px solid var(--border, #33455c); border-radius:8px; padding:10px; margin:0 0 12px;">
+      <summary style="cursor:pointer; font-weight:800;">💰 Payments — search Cash / M-Pesa separately</summary>
+      <p style="color:var(--muted); font-size:0.8rem; margin:6px 0 8px;">Filter every payment by method, amount, date or customer. Admin can switch a payment between Cash and M-Pesa — only the method changes; the amount, date and balance stay the same.</p>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <div class="field" style="flex:1; min-width:110px;"><label>Method</label>
+          <select id="pr-method" onchange="custPayReport()"><option value="all">All</option><option value="cash">Cash only</option><option value="mpesa">M-Pesa only</option></select></div>
+        <div class="field" style="flex:1; min-width:120px;"><label>Amount</label>
+          <input type="text" id="pr-amt" inputmode="numeric" placeholder="e.g. 17900" oninput="custPayReport()"></div>
+        <div class="field" style="flex:1; min-width:140px;"><label>Customer / phone</label>
+          <input type="text" id="pr-q" placeholder="name or number" oninput="custPayReport()"></div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <div class="field" style="flex:1; min-width:130px;"><label>From</label><input type="date" id="pr-from" onchange="custPayReport()"></div>
+        <div class="field" style="flex:1; min-width:130px;"><label>To</label><input type="date" id="pr-to" onchange="custPayReport()"></div>
+        <div class="field" style="flex:0; align-self:flex-end;"><button class="secondary" type="button" onclick="custPayReportClear()">Clear</button></div>
+      </div>
+      <div id="pay-report-body"></div>
+    </details>
     <div id="cust-detail"></div>
     <div id="cust-list"><div class="empty-state">Loading...</div></div>
   `;
@@ -681,6 +700,8 @@
 
     const sel = accounts.find(a => a.key === selectedKey);
     document.getElementById('cust-detail').innerHTML = sel ? detailHtml(sel) : '';
+    const prBox = document.getElementById('pay-report');
+    if (prBox && prBox.open) custPayReport();
 
     const listEl = document.getElementById('cust-list');
     if (!accounts.length) { listEl.innerHTML = '<div class="empty-state">No customer accounts yet. Use + New Delivery or + Add Past Record.</div>'; return; }
@@ -704,6 +725,70 @@
           <td style="color:#c0392b;">${money(owed)}</td><td></td></tr></tfoot>
       </table></div>`;
   }
+
+  // ─── PAYMENTS BY METHOD (search Cash / M-Pesa separately, fix a wrong method) ───
+  window.custPayReportClear = function () {
+    ['pr-amt', 'pr-q', 'pr-from', 'pr-to'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('pr-method').value = 'all';
+    custPayReport();
+  };
+
+  window.custPayReport = function () {
+    const body = document.getElementById('pay-report-body');
+    if (!body) return;
+    const method = document.getElementById('pr-method').value;
+    const amtQ = digitsOf(document.getElementById('pr-amt').value);
+    const q = document.getElementById('pr-q').value.trim().toLowerCase();
+    const from = document.getElementById('pr-from').value, to = document.getElementById('pr-to').value;
+    const canEdit = currentStaff && currentStaff.role === 'admin';
+
+    const rows = [];
+    accounts.forEach(a => a.entries.forEach(e => {
+      if (e.entry_type !== 'payment') return;
+      const m = e.method === 'mpesa' ? 'mpesa' : 'cash';
+      const day = localISO(new Date(e.created_at));
+      if (method !== 'all' && m !== method) return;
+      if (amtQ && !String(Math.round(Number(e.amount))).includes(amtQ)) return;
+      if (from && day < from) return;
+      if (to && day > to) return;
+      if (q && !(a.key.includes(q) || phoneMatches(a.phone, q))) return;
+      rows.push({ e, a, m, day });
+    }));
+    rows.sort((x, y) => new Date(y.e.created_at) - new Date(x.e.created_at));
+
+    const sum = (m) => rows.filter(r => m === 'all' || r.m === m).reduce((s, r) => s + Number(r.e.amount), 0);
+    const shown = rows.slice(0, 300);
+    body.innerHTML = `
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin:6px 0;">
+        <div style="flex:1; min-width:100px; border:1px solid var(--border, #33455c); border-radius:8px; padding:6px 10px;"><div style="color:var(--muted); font-size:0.75rem;">Cash</div><b>${money(sum('cash'))}</b></div>
+        <div style="flex:1; min-width:100px; border:1px solid var(--border, #33455c); border-radius:8px; padding:6px 10px;"><div style="color:var(--muted); font-size:0.75rem;">M-Pesa</div><b>${money(sum('mpesa'))}</b></div>
+        <div style="flex:1; min-width:100px; border:1px solid var(--border, #33455c); border-radius:8px; padding:6px 10px;"><div style="color:var(--muted); font-size:0.75rem;">Total (${rows.length})</div><b>${money(sum('all'))}</b></div>
+      </div>
+      ${rows.length ? `<div style="overflow-x:auto; max-height:360px; overflow-y:auto;"><table>
+        <thead><tr><th>Date</th><th>Customer</th><th>Method</th><th>Amount</th>${canEdit ? '<th></th>' : ''}</tr></thead>
+        <tbody>${shown.map(r => `<tr>
+          <td>${fmtDate(r.e.created_at)}</td>
+          <td>${escapeHtml(r.a.name)}</td>
+          <td style="font-weight:700; color:${r.m === 'mpesa' ? '#1a7f37' : 'inherit'};">${r.m === 'mpesa' ? 'M-Pesa' : 'Cash'}</td>
+          <td>${money(r.e.amount)}</td>
+          ${canEdit ? `<td><button class="secondary" style="padding:4px 8px; font-size:0.8rem; white-space:nowrap;" onclick="custSwitchMethod('${r.e.id}')">→ ${r.m === 'mpesa' ? 'Cash' : 'M-Pesa'}</button></td>` : ''}</tr>`).join('')}</tbody></table></div>
+        ${rows.length > shown.length ? `<div style="color:var(--muted); font-size:0.8rem; margin-top:4px;">Showing the newest ${shown.length} of ${rows.length}. Narrow the filters to see the rest (totals above cover all ${rows.length}).</div>` : ''}`
+        : '<div class="empty-state">No payments match.</div>'}`;
+  };
+
+  // Change ONLY the payment method (cash <-> mpesa). Amount, date and balance are untouched.
+  window.custSwitchMethod = async function (id) {
+    let entry = null, acct = null;
+    accounts.forEach(a => a.entries.forEach(e => { if (e.id === id) { entry = e; acct = a; } }));
+    if (!entry) return;
+    const newM = entry.method === 'mpesa' ? 'cash' : 'mpesa';
+    if (!confirm(`${acct.name} — ${money(entry.amount)} on ${fmtDate(entry.created_at)}\n\nChange from ${entry.method === 'mpesa' ? 'M-Pesa' : 'Cash'} to ${newM === 'mpesa' ? 'M-Pesa' : 'Cash'}?\n(Only the method changes — amount and date stay the same.)`)) return;
+    if (!navigator.onLine) { alert('Editing needs internet.'); return; }
+    const { data, error } = await supabaseClient.from('lorry_customer_ledger').update({ method: newM }).eq('id', id).select('id');
+    if (error) { alert('Error: ' + error.message); return; }
+    if (!data || !data.length) { alert('The change was blocked by database permissions (UPDATE policy on lorry_customer_ledger).'); return; }
+    await loadCustomers();   // refreshes the report too
+  };
 
   // ─── EDIT CUSTOMER DETAILS (name, phone, location, notes) ───
   window.custToggleEdit = function () {
