@@ -4,6 +4,12 @@
    The daily Profit Report shows gross profit only. This card shows one
    week (Monday–Sunday) at a time: gross profit − the week's expenses = net profit.
 
+   UPDATED: when adding an expense you can tick the days it was used
+   (e.g. the days fuel was consumed for transport). The amount is split
+   equally across the ticked days and saved as one expense row per day.
+   Leave all days unticked to save a single expense on the chosen Date.
+   No database change is needed.
+
    Add ONE line to lorry.html, after the lorry-deliveries.js line:
      <script src="js/lorry-weekly.js"></script>
 ------------------------------------------------------------------- */
@@ -66,8 +72,20 @@
         <div class="field" style="min-width:170px; flex:1;"><label>Description</label>
           <input type="text" id="wk-exp-description" placeholder="e.g. Diesel top-up"></div>
         <div class="field" style="min-width:110px;"><label>Amount (Ksh)</label>
-          <input type="number" id="wk-exp-amount" min="0" step="1" placeholder="0"></div>
+          <input type="number" id="wk-exp-amount" min="0" step="1" placeholder="0" oninput="weeklyDaysNote()"></div>
         <div class="field"><button onclick="weeklyAddExpense()">Add Expense</button></div>
+      </div>
+
+      <div style="margin-top:8px;">
+        <label style="font-size:0.85rem; color:var(--muted);">
+          Days this expense was used <span style="font-weight:400;">(optional — e.g. the days fuel was used for transport. Tick the days and the amount is split equally; leave empty for a single day.)</span>
+        </label>
+        <div id="wk-days" style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;"></div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">
+          <button class="secondary" type="button" onclick="weeklyDaysAll(true)" style="padding:4px 10px; font-size:0.8rem;">All 7 days</button>
+          <button class="secondary" type="button" onclick="weeklyDaysAll(false)" style="padding:4px 10px; font-size:0.8rem;">Clear</button>
+          <span id="wk-days-note" style="font-weight:700; font-size:0.85rem;"></span>
+        </div>
       </div>
     </div>
     <div id="week-expenses" style="margin-top:10px;"></div>
@@ -80,6 +98,47 @@
     loadWeekly();
   };
 
+  // ─── DAY PICKER (the week that contains the expense Date) ───
+  const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+  function renderDayChecks() {
+    const box = document.getElementById('wk-days');
+    if (!box) return;
+    const base = document.getElementById('wk-exp-date').value || todayDateInputValue();
+    const { from } = weekRange(base);
+    const [y, m, d] = from.split('-').map(Number);
+    box.innerHTML = DAY_NAMES.map((name, i) => {
+      const iso = localISO(new Date(y, m - 1, d + i));
+      const dayNum = Number(iso.split('-')[2]);
+      return `<label style="display:flex; align-items:center; gap:4px; border:1px solid var(--border, #33455c); border-radius:8px; padding:4px 8px; cursor:pointer;">
+        <input type="checkbox" value="${iso}" onchange="weeklyDaysNote()"> ${name} ${dayNum}</label>`;
+    }).join('');
+    weeklyDaysNote();
+  }
+
+  function tickedDays() {
+    return Array.from(document.querySelectorAll('#wk-days input:checked')).map(i => i.value).sort();
+  }
+
+  window.weeklyDaysAll = function (on) {
+    document.querySelectorAll('#wk-days input').forEach(i => { i.checked = on; });
+    weeklyDaysNote();
+  };
+
+  window.weeklyDaysNote = function () {
+    const el = document.getElementById('wk-days-note');
+    if (!el) return;
+    const n = tickedDays().length;
+    const amount = Number(document.getElementById('wk-exp-amount').value) || 0;
+    if (!n) { el.textContent = ''; return; }
+    el.textContent = amount > 0
+      ? `${n} day${n === 1 ? '' : 's'} × about ${money(amount / n)} each`
+      : `${n} day${n === 1 ? '' : 's'} selected`;
+  };
+
+  // Changing the expense Date moves the picker to that date's week
+  document.getElementById('wk-exp-date').addEventListener('change', renderDayChecks);
+
   // ─── LOAD WEEK ───
   window.loadWeekly = async function () {
     const dateEl = document.getElementById('week-date');
@@ -87,7 +146,9 @@
     const { from, to } = weekRange(dateEl.value);
     const sumEl = document.getElementById('week-summary');
     const listEl = document.getElementById('week-expenses');
-    document.getElementById('wk-exp-date').value = document.getElementById('wk-exp-date').value || dateEl.value;
+    const hadDate = document.getElementById('wk-exp-date').value;
+    document.getElementById('wk-exp-date').value = hadDate || dateEl.value;
+    if (!hadDate) renderDayChecks();
 
     if (!navigator.onLine) { sumEl.innerHTML = '<div class="empty-state">Weekly report needs internet.</div>'; return; }
     sumEl.innerHTML = '<div class="empty-state">Loading...</div>';
@@ -148,18 +209,36 @@
     const amount = Number(document.getElementById('wk-exp-amount').value);
     if (!amount || isNaN(amount) || amount <= 0) { alert('Please enter a valid expense amount.'); return; }
 
-    const [y, m, d] = day.split('-').map(Number);
-    const createdAt = new Date(y, m - 1, d, 12, 0, 0).toISOString();
+    const days = tickedDays();
+    let parts;   // [{ day, amount }]
+    if (!days.length) {
+      parts = [{ day, amount }];
+    } else {
+      // equal split in cents; any leftover cents go to the first days
+      const n = days.length;
+      const totalC = Math.round(amount * 100);
+      const baseC = Math.floor(totalC / n);
+      const remC = totalC - baseC * n;
+      parts = days.map((dy, i) => ({ day: dy, amount: (baseC + (i < remC ? 1 : 0)) / 100 }));
+    }
 
-    const { error } = await supabaseClient.from('expenses').insert([{
-      category, description: description || null, amount,
-      recorded_by: currentStaff.id, created_at: createdAt
-    }]);
+    const rows = parts.map((p, i) => {
+      const [y, m, d] = p.day.split('-').map(Number);
+      const note = parts.length > 1 ? `(day ${i + 1} of ${parts.length}, total ${money(amount)})` : '';
+      const desc = [description, note].filter(Boolean).join(' ');
+      return {
+        category, description: desc || null, amount: p.amount,
+        recorded_by: currentStaff.id, created_at: new Date(y, m - 1, d, 12, 0, 0).toISOString()
+      };
+    });
+
+    const { error } = await supabaseClient.from('expenses').insert(rows);
     if (error) { alert('Error saving expense: ' + error.message); return; }
 
     document.getElementById('wk-exp-description').value = '';
     document.getElementById('wk-exp-amount').value = '';
-    document.getElementById('week-date').value = day; // jump to the week just edited
+    weeklyDaysAll(false);
+    document.getElementById('week-date').value = parts[0].day; // jump to the week just edited
     await loadWeekly();
   };
 
@@ -178,6 +257,7 @@
       clearInterval(wait);
       document.getElementById('week-date').value = todayDateInputValue();
       document.getElementById('wk-exp-date').value = todayDateInputValue();
+      renderDayChecks();
       loadWeekly();
     }
   }, 300);
