@@ -134,18 +134,18 @@
       <summary style="cursor:pointer; font-weight:800;">💰 Payments — search Cash / M-Pesa separately</summary>
       <p style="color:var(--muted); font-size:0.8rem; margin:6px 0 8px;">Filter every payment by method, amount, date or customer. Admin can switch a payment between Cash and M-Pesa — only the method changes; the amount, date and balance stay the same.</p>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <div class="field" style="flex:1 1 100%;"><label>🔍 Search customer name or phone number</label>
+          <input type="text" id="pr-q" placeholder="Type a customer's name or phone number..." autocomplete="off" oninput="custPayReport()"></div>
         <div class="field" style="flex:1; min-width:110px;"><label>Method</label>
           <select id="pr-method" onchange="custPayReport()"><option value="all">All</option><option value="cash">Cash only</option><option value="mpesa">M-Pesa only</option></select></div>
         <div class="field" style="flex:1; min-width:120px;"><label>Amount</label>
           <input type="text" id="pr-amt" inputmode="numeric" placeholder="e.g. 17900" oninput="custPayReport()"></div>
-        <div class="field" style="flex:1; min-width:140px;"><label>Customer / phone</label>
-          <input type="text" id="pr-q" placeholder="name or number" oninput="custPayReport()"></div>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <div class="field" style="flex:1; min-width:130px;"><label>From</label><input type="date" id="pr-from" onchange="custPayReport()"></div>
         <div class="field" style="flex:1; min-width:130px;"><label>To</label><input type="date" id="pr-to" onchange="custPayReport()"></div>
         <div class="field" style="flex:1; min-width:130px;"><label>Cash / M-Pesa table by</label>
-          <select id="pr-group" onchange="custPayReport()"><option value="day">Day</option><option value="month">Month</option><option value="customer">Customer</option></select></div>
+          <select id="pr-group" onchange="custPayReport()"><option value="daycust">Day &amp; customer</option><option value="day">Day</option><option value="month">Month</option><option value="customer">Customer</option></select></div>
         <div class="field" style="flex:0; align-self:flex-end;"><button class="secondary" type="button" onclick="custPayReportClear()">Clear</button></div>
       </div>
       <div id="pay-report-body"></div>
@@ -729,10 +729,49 @@
   }
 
   // ─── PAYMENTS BY METHOD (search Cash / M-Pesa separately, fix a wrong method) ───
+  // remembers each payment's method before a bulk switch, so the last switches can be undone
+  const UNDO_KEY = 'lorry_pay_method_undo';
+  const readUndo = () => { try { return JSON.parse(localStorage.getItem(UNDO_KEY)) || []; } catch (e) { return []; } };
+  const saveUndo = (items) => {
+    try { const all = readUndo(); all.push({ at: Date.now(), items }); localStorage.setItem(UNDO_KEY, JSON.stringify(all.slice(-5))); } catch (e) { /* storage unavailable */ }
+  };
+  // update the method in chunks so a long list of ids never makes the request too large
+  async function setMethod(ids, method) {
+    let changed = 0;
+    for (let i = 0; i < ids.length; i += 80) {
+      const { data, error } = await supabaseClient.from('lorry_customer_ledger')
+        .update({ method }).in('id', ids.slice(i, i + 80)).select('id');
+      if (error) throw error;
+      changed += data ? data.length : 0;
+    }
+    return changed;
+  }
+  window.custUndoSwitch = async function () {
+    const all = readUndo(), last = all[all.length - 1];
+    if (!last) return;
+    if (!confirm(`Undo the last switch (${last.items.length} payment(s), ${new Date(last.at).toLocaleString('en-KE')})?\n\nEach one goes back to the method it had before.`)) return;
+    if (!navigator.onLine) { alert('Editing needs internet.'); return; }
+    try {
+      for (const m of ['cash', 'mpesa']) {
+        const ids = last.items.filter(i => i.was === m).map(i => i.id);
+        if (ids.length) await setMethod(ids, m);
+      }
+    } catch (e) { alert('Error: ' + e.message); return; }
+    all.pop();
+    try { localStorage.setItem(UNDO_KEY, JSON.stringify(all)); } catch (e) { /* ignore */ }
+    await loadCustomers();
+  };
+
   let prSelected = new Set();   // payment ids ticked in the report
   let prRowMap = new Map();     // id -> row for the payments currently listed
 
   function prBarHtml() {
+    const undo = readUndo().length
+      ? ' <button class="secondary" type="button" onclick="custUndoSwitch()" style="padding:4px 10px; font-size:0.85rem;">↩ Undo last switch</button>' : '';
+    return prBarCore() + undo;
+  }
+
+  function prBarCore() {
     const n = prSelected.size;
     const total = [...prSelected].reduce((s, id) => s + (prRowMap.get(id) ? Number(prRowMap.get(id).e.amount) : 0), 0);
     return n
@@ -765,11 +804,12 @@
     const label = newM === 'mpesa' ? 'M-Pesa' : 'Cash';
     if (!confirm(`Switch ${rows.length} payment(s) totalling ${money(total)} to ${label}?\n\nOnly the method changes — amounts, dates and customer balances stay the same.`)) return;
     if (!navigator.onLine) { alert('Editing needs internet.'); return; }
-    const { data, error } = await supabaseClient.from('lorry_customer_ledger')
-      .update({ method: newM }).in('id', rows.map(r => r.e.id)).select('id');
-    if (error) { alert('Error: ' + error.message); return; }
-    if (!data || data.length < rows.length) {
-      alert(`Only ${data ? data.length : 0} of ${rows.length} payments were changed. Check the UPDATE policy on lorry_customer_ledger.`);
+    saveUndo(rows.map(r => ({ id: r.e.id, was: r.m })));
+    let changed = 0;
+    try { changed = await setMethod(rows.map(r => r.e.id), newM); }
+    catch (e) { alert('Error: ' + e.message + '\nSome payments may already have changed — use ↩ Undo last switch if needed.'); await loadCustomers(); return; }
+    if (changed < rows.length) {
+      alert(`Only ${changed} of ${rows.length} payments were changed. Check the UPDATE policy on lorry_customer_ledger.`);
     }
     prSelected = new Set();
     await loadCustomers();   // refreshes the report too
@@ -812,28 +852,30 @@
     const gb = document.getElementById('pr-group').value;
     const groups = new Map();
     rows.forEach(r => {
-      const key = gb === 'customer' ? r.a.name : (gb === 'month' ? r.day.slice(0, 7) : r.day);
+      const key = gb === 'daycust' ? r.day + '|' + r.a.name : (gb === 'customer' ? r.a.name : (gb === 'month' ? r.day.slice(0, 7) : r.day));
       const g = groups.get(key) || { key, cash: 0, mpesa: 0 };
       g[r.m] += Number(r.e.amount);
       groups.set(key, g);
     });
     const gl = [...groups.values()].sort(gb === 'customer'
       ? (x, y) => (y.cash + y.mpesa) - (x.cash + x.mpesa)
-      : (x, y) => y.key.localeCompare(x.key));
+      : gb === 'daycust'
+        ? (x, y) => y.key.slice(0, 10).localeCompare(x.key.slice(0, 10)) || x.key.localeCompare(y.key)
+        : (x, y) => y.key.localeCompare(x.key));
     const groupLabel = (k) => gb === 'customer' ? escapeHtml(k)
       : gb === 'month' ? new Date(k + '-01T12:00:00').toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })
       : fmtDate(k + 'T12:00:00');
     const summaryHtml = gl.length ? `
       <h4 style="margin:10px 0 4px;">Cash vs M-Pesa</h4>
       <div style="overflow-x:auto; max-height:300px; overflow-y:auto;"><table>
-        <thead><tr><th>${gb === 'customer' ? 'Customer' : (gb === 'month' ? 'Month' : 'Date')}</th><th>Cash</th><th>M-Pesa</th><th>Total</th></tr></thead>
+        <thead><tr>${gb === 'daycust' ? '<th>Date</th><th>Customer</th>' : `<th>${gb === 'customer' ? 'Customer' : (gb === 'month' ? 'Month' : 'Date')}</th>`}<th>Cash</th><th>M-Pesa</th><th>Total</th></tr></thead>
         <tbody>${gl.map(g => `<tr>
-          <td>${groupLabel(g.key)}</td>
+          ${gb === 'daycust' ? `<td>${fmtDate(g.key.slice(0, 10) + 'T12:00:00')}</td><td>${escapeHtml(g.key.slice(11))}</td>` : `<td>${groupLabel(g.key)}</td>`}
           <td>${g.cash ? money(g.cash) : '—'}</td>
           <td style="color:#1a7f37;">${g.mpesa ? money(g.mpesa) : '—'}</td>
           <td style="font-weight:700;">${money(g.cash + g.mpesa)}</td></tr>`).join('')}</tbody>
         <tfoot><tr style="font-weight:800; border-top:2px solid var(--border, #33455c);">
-          <td>TOTAL</td><td>${money(sum('cash'))}</td><td>${money(sum('mpesa'))}</td><td>${money(sum('all'))}</td></tr></tfoot>
+          <td${gb === 'daycust' ? ' colspan="2"' : ''}>TOTAL</td><td>${money(sum('cash'))}</td><td>${money(sum('mpesa'))}</td><td>${money(sum('all'))}</td></tr></tfoot>
       </table></div>
       <h4 style="margin:12px 0 4px;">Payments</h4>` : '';
 
