@@ -127,10 +127,19 @@
                onkeydown="if(event.key==='Enter'){event.preventDefault();custPickEnter();}">
         <button class="secondary" type="button" onclick="custClearPick()" title="Clear">✕</button>
       </div>
-      <div id="cust-pick-results" style="display:none; position:absolute; left:0; right:0; z-index:50; max-height:260px; overflow-y:auto; background:var(--card, #0f2137); border:1px solid var(--border, #33455c); border-radius:8px; margin-top:4px; box-shadow:0 6px 18px rgba(0,0,0,0.35);"></div></div>
+      <div id="cust-pick-results" style="display:none; position:absolute; left:0; right:0; z-index:50; max-height:260px; overflow-y:auto; background:var(--card, #fff); color:inherit; border:1px solid var(--border, #33455c); border-radius:8px; margin-top:4px; box-shadow:0 6px 18px rgba(0,0,0,0.35);"></div></div>
     <div id="cust-owed" style="margin:2px 0 10px; font-weight:800; color:#c0392b;"></div>
 
     <details id="pay-report" ontoggle="if(this.open) custPayReport()" style="border:1px solid var(--border, #33455c); border-radius:8px; padding:10px; margin:0 0 12px;">
+      <style>
+        #pay-report table { width:100%; border-collapse:collapse; font-size:0.85rem; }
+        #pay-report th, #pay-report td { padding:7px 8px; text-align:left; white-space:nowrap; vertical-align:middle; }
+        #pay-report td.cust { white-space:normal; min-width:110px; }
+        #pay-report th.num, #pay-report td.num { text-align:right; }
+        #pay-report thead th { position:sticky; top:0; background:var(--card, #fff); z-index:1; }
+        #pay-report tbody tr + tr td { border-top:1px solid var(--border, #e2e6ea); }
+        #pay-report .pr-scroll { overflow:auto; max-height:min(70vh, 480px); }
+      </style>
       <summary style="cursor:pointer; font-weight:800;">💰 Payments — search Cash / M-Pesa separately</summary>
       <p style="color:var(--muted); font-size:0.8rem; margin:6px 0 8px;">Filter every payment by method, amount, date or customer. Admin can switch a payment between Cash and M-Pesa — only the method changes; the amount, date and balance stay the same.</p>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -867,19 +876,19 @@
       : fmtDate(k + 'T12:00:00');
     const summaryHtml = gl.length ? `
       <h4 style="margin:10px 0 4px;">Cash vs M-Pesa</h4>
-      <div style="overflow-x:auto; max-height:300px; overflow-y:auto;"><table>
-        <thead><tr>${gb === 'daycust' ? '<th>Date</th><th>Customer</th>' : `<th>${gb === 'customer' ? 'Customer' : (gb === 'month' ? 'Month' : 'Date')}</th>`}<th>Cash</th><th>M-Pesa</th><th>Total</th></tr></thead>
+      <div class="pr-scroll"><table>
+        <thead><tr>${gb === 'daycust' ? '<th>Date</th><th>Customer</th>' : `<th>${gb === 'customer' ? 'Customer' : (gb === 'month' ? 'Month' : 'Date')}</th>`}<th class="num">Cash</th><th class="num">M-Pesa</th><th class="num">Total</th></tr></thead>
         <tbody>${gl.map(g => `<tr>
-          ${gb === 'daycust' ? `<td>${fmtDate(g.key.slice(0, 10) + 'T12:00:00')}</td><td>${escapeHtml(g.key.slice(11))}</td>` : `<td>${groupLabel(g.key)}</td>`}
-          <td>${g.cash ? money(g.cash) : '—'}</td>
-          <td style="color:#1a7f37;">${g.mpesa ? money(g.mpesa) : '—'}</td>
-          <td style="font-weight:700;">${money(g.cash + g.mpesa)}</td></tr>`).join('')}</tbody>
+          ${gb === 'daycust' ? `<td>${fmtDate(g.key.slice(0, 10) + 'T12:00:00')}</td><td class="cust">${escapeHtml(g.key.slice(11))}</td>` : `<td>${groupLabel(g.key)}</td>`}
+          <td class="num">${g.cash ? money(g.cash) : '—'}</td>
+          <td class="num" style="color:#1a7f37;">${g.mpesa ? money(g.mpesa) : '—'}</td>
+          <td class="num" style="font-weight:700;">${money(g.cash + g.mpesa)}</td></tr>`).join('')}</tbody>
         <tfoot><tr style="font-weight:800; border-top:2px solid var(--border, #33455c);">
-          <td${gb === 'daycust' ? ' colspan="2"' : ''}>TOTAL</td><td>${money(sum('cash'))}</td><td>${money(sum('mpesa'))}</td><td>${money(sum('all'))}</td></tr></tfoot>
+          <td${gb === 'daycust' ? ' colspan="2"' : ''}>TOTAL</td><td class="num">${money(sum('cash'))}</td><td class="num">${money(sum('mpesa'))}</td><td class="num">${money(sum('all'))}</td></tr></tfoot>
       </table></div>
       <h4 style="margin:12px 0 4px;">Payments</h4>` : '';
 
-    const shown = rows.slice(0, 300);
+    const shown = rows;   // show every matching payment (no cut-off)
     body.innerHTML = `
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin:6px 0;">
         <div style="flex:1; min-width:100px; border:1px solid var(--border, #33455c); border-radius:8px; padding:6px 10px;"><div style="color:var(--muted); font-size:0.75rem;">Cash</div><b>${money(sum('cash'))}</b></div>
@@ -888,14 +897,14 @@
       </div>
       ${summaryHtml}
       ${canEdit && rows.length ? `<div id="pr-bar" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0; padding:6px 8px; border:1px dashed var(--border, #33455c); border-radius:8px;">${prBarHtml()}</div>` : ''}
-      ${rows.length ? `<div style="overflow-x:auto; max-height:360px; overflow-y:auto;"><table>
-        <thead><tr>${canEdit ? `<th><input type="checkbox" id="pr-all" title="Select all ${rows.length} matching" ${prSelected.size === rows.length ? 'checked' : ''} onchange="custPrAll(this.checked)"></th>` : ''}<th>Date</th><th>Customer</th><th>Method</th><th>Amount</th>${canEdit ? '<th></th>' : ''}</tr></thead>
+      ${rows.length ? `<div class="pr-scroll"><table>
+        <thead><tr>${canEdit ? `<th><input type="checkbox" id="pr-all" title="Select all ${rows.length} matching" ${prSelected.size === rows.length ? 'checked' : ''} onchange="custPrAll(this.checked)"></th>` : ''}<th>Date</th><th>Customer</th><th>Method</th><th class="num">Amount</th>${canEdit ? '<th></th>' : ''}</tr></thead>
         <tbody>${shown.map(r => `<tr>
           ${canEdit ? `<td><input type="checkbox" ${prSelected.has(r.e.id) ? 'checked' : ''} onchange="custPrToggle('${r.e.id}', this.checked)"></td>` : ''}
           <td>${fmtDate(r.e.created_at)}</td>
-          <td>${escapeHtml(r.a.name)}</td>
+          <td class="cust">${escapeHtml(r.a.name)}</td>
           <td style="font-weight:700; color:${r.m === 'mpesa' ? '#1a7f37' : 'inherit'};">${r.m === 'mpesa' ? 'M-Pesa' : 'Cash'}</td>
-          <td>${money(r.e.amount)}</td>
+          <td class="num">${money(r.e.amount)}</td>
           ${canEdit ? `<td><button class="secondary" style="padding:4px 8px; font-size:0.8rem; white-space:nowrap;" onclick="custSwitchMethod('${r.e.id}')">→ ${r.m === 'mpesa' ? 'Cash' : 'M-Pesa'}</button></td>` : ''}</tr>`).join('')}</tbody></table></div>
         ${rows.length > shown.length ? `<div style="color:var(--muted); font-size:0.8rem; margin-top:4px;">Showing the newest ${shown.length} of ${rows.length}. Narrow the filters to see the rest (totals above cover all ${rows.length}).</div>` : ''}`
         : '<div class="empty-state">No payments match.</div>'}`;
