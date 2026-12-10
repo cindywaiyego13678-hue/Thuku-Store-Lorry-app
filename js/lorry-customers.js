@@ -144,6 +144,8 @@
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <div class="field" style="flex:1; min-width:130px;"><label>From</label><input type="date" id="pr-from" onchange="custPayReport()"></div>
         <div class="field" style="flex:1; min-width:130px;"><label>To</label><input type="date" id="pr-to" onchange="custPayReport()"></div>
+        <div class="field" style="flex:1; min-width:130px;"><label>Cash / M-Pesa table by</label>
+          <select id="pr-group" onchange="custPayReport()"><option value="day">Day</option><option value="month">Month</option><option value="customer">Customer</option></select></div>
         <div class="field" style="flex:0; align-self:flex-end;"><button class="secondary" type="button" onclick="custPayReportClear()">Clear</button></div>
       </div>
       <div id="pay-report-body"></div>
@@ -806,6 +808,35 @@
     prSelected = new Set([...prSelected].filter(id => prRowMap.has(id)));
 
     const sum = (m) => rows.filter(r => m === 'all' || r.m === m).reduce((s, r) => s + Number(r.e.amount), 0);
+    // Cash vs M-Pesa table, grouped by day / month / customer (follows the filters above)
+    const gb = document.getElementById('pr-group').value;
+    const groups = new Map();
+    rows.forEach(r => {
+      const key = gb === 'customer' ? r.a.name : (gb === 'month' ? r.day.slice(0, 7) : r.day);
+      const g = groups.get(key) || { key, cash: 0, mpesa: 0 };
+      g[r.m] += Number(r.e.amount);
+      groups.set(key, g);
+    });
+    const gl = [...groups.values()].sort(gb === 'customer'
+      ? (x, y) => (y.cash + y.mpesa) - (x.cash + x.mpesa)
+      : (x, y) => y.key.localeCompare(x.key));
+    const groupLabel = (k) => gb === 'customer' ? escapeHtml(k)
+      : gb === 'month' ? new Date(k + '-01T12:00:00').toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })
+      : fmtDate(k + 'T12:00:00');
+    const summaryHtml = gl.length ? `
+      <h4 style="margin:10px 0 4px;">Cash vs M-Pesa</h4>
+      <div style="overflow-x:auto; max-height:300px; overflow-y:auto;"><table>
+        <thead><tr><th>${gb === 'customer' ? 'Customer' : (gb === 'month' ? 'Month' : 'Date')}</th><th>Cash</th><th>M-Pesa</th><th>Total</th></tr></thead>
+        <tbody>${gl.map(g => `<tr>
+          <td>${groupLabel(g.key)}</td>
+          <td>${g.cash ? money(g.cash) : '—'}</td>
+          <td style="color:#1a7f37;">${g.mpesa ? money(g.mpesa) : '—'}</td>
+          <td style="font-weight:700;">${money(g.cash + g.mpesa)}</td></tr>`).join('')}</tbody>
+        <tfoot><tr style="font-weight:800; border-top:2px solid var(--border, #33455c);">
+          <td>TOTAL</td><td>${money(sum('cash'))}</td><td>${money(sum('mpesa'))}</td><td>${money(sum('all'))}</td></tr></tfoot>
+      </table></div>
+      <h4 style="margin:12px 0 4px;">Payments</h4>` : '';
+
     const shown = rows.slice(0, 300);
     body.innerHTML = `
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin:6px 0;">
@@ -813,6 +844,7 @@
         <div style="flex:1; min-width:100px; border:1px solid var(--border, #33455c); border-radius:8px; padding:6px 10px;"><div style="color:var(--muted); font-size:0.75rem;">M-Pesa</div><b>${money(sum('mpesa'))}</b></div>
         <div style="flex:1; min-width:100px; border:1px solid var(--border, #33455c); border-radius:8px; padding:6px 10px;"><div style="color:var(--muted); font-size:0.75rem;">Total (${rows.length})</div><b>${money(sum('all'))}</b></div>
       </div>
+      ${summaryHtml}
       ${canEdit && rows.length ? `<div id="pr-bar" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0; padding:6px 8px; border:1px dashed var(--border, #33455c); border-radius:8px;">${prBarHtml()}</div>` : ''}
       ${rows.length ? `<div style="overflow-x:auto; max-height:360px; overflow-y:auto;"><table>
         <thead><tr>${canEdit ? `<th><input type="checkbox" id="pr-all" title="Select all ${rows.length} matching" ${prSelected.size === rows.length ? 'checked' : ''} onchange="custPrAll(this.checked)"></th>` : ''}<th>Date</th><th>Customer</th><th>Method</th><th>Amount</th>${canEdit ? '<th></th>' : ''}</tr></thead>
