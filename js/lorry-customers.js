@@ -727,6 +727,52 @@
   }
 
   // ─── PAYMENTS BY METHOD (search Cash / M-Pesa separately, fix a wrong method) ───
+  let prSelected = new Set();   // payment ids ticked in the report
+  let prRowMap = new Map();     // id -> row for the payments currently listed
+
+  function prBarHtml() {
+    const n = prSelected.size;
+    const total = [...prSelected].reduce((s, id) => s + (prRowMap.get(id) ? Number(prRowMap.get(id).e.amount) : 0), 0);
+    return n
+      ? `<b>${n} selected (${money(total)})</b>
+         <button type="button" onclick="custBulkMethod('mpesa')" style="padding:4px 10px; font-size:0.85rem;">Switch to M-Pesa</button>
+         <button type="button" onclick="custBulkMethod('cash')" style="padding:4px 10px; font-size:0.85rem;">Switch to Cash</button>
+         <button class="secondary" type="button" onclick="custPrAll(false)" style="padding:4px 10px; font-size:0.85rem;">Unselect</button>`
+      : '<span style="color:var(--muted); font-size:0.85rem;">Tick payments (or Select all) to switch many at once.</span>';
+  }
+
+  window.custPrToggle = function (id, on) {
+    if (on) prSelected.add(id); else prSelected.delete(id);
+    const bar = document.getElementById('pr-bar');
+    if (bar) bar.innerHTML = prBarHtml();
+    const all = document.getElementById('pr-all');
+    if (all) all.checked = prRowMap.size > 0 && prSelected.size === prRowMap.size;
+  };
+
+  // selects / unselects every payment that matches the current filters
+  window.custPrAll = function (on) {
+    prSelected = on ? new Set(prRowMap.keys()) : new Set();
+    custPayReport();
+  };
+
+  // Change ONLY the method of every ticked payment. Amounts, dates and balances stay the same.
+  window.custBulkMethod = async function (newM) {
+    const rows = [...prSelected].map(id => prRowMap.get(id)).filter(Boolean).filter(r => r.m !== newM);
+    if (!rows.length) { alert(`All the selected payments are already ${newM === 'mpesa' ? 'M-Pesa' : 'Cash'}.`); return; }
+    const total = rows.reduce((s, r) => s + Number(r.e.amount), 0);
+    const label = newM === 'mpesa' ? 'M-Pesa' : 'Cash';
+    if (!confirm(`Switch ${rows.length} payment(s) totalling ${money(total)} to ${label}?\n\nOnly the method changes — amounts, dates and customer balances stay the same.`)) return;
+    if (!navigator.onLine) { alert('Editing needs internet.'); return; }
+    const { data, error } = await supabaseClient.from('lorry_customer_ledger')
+      .update({ method: newM }).in('id', rows.map(r => r.e.id)).select('id');
+    if (error) { alert('Error: ' + error.message); return; }
+    if (!data || data.length < rows.length) {
+      alert(`Only ${data ? data.length : 0} of ${rows.length} payments were changed. Check the UPDATE policy on lorry_customer_ledger.`);
+    }
+    prSelected = new Set();
+    await loadCustomers();   // refreshes the report too
+  };
+
   window.custPayReportClear = function () {
     ['pr-amt', 'pr-q', 'pr-from', 'pr-to'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('pr-method').value = 'all';
@@ -755,6 +801,9 @@
       rows.push({ e, a, m, day });
     }));
     rows.sort((x, y) => new Date(y.e.created_at) - new Date(x.e.created_at));
+    // only payments that match the current filters can stay ticked
+    prRowMap = new Map(rows.map(r => [r.e.id, r]));
+    prSelected = new Set([...prSelected].filter(id => prRowMap.has(id)));
 
     const sum = (m) => rows.filter(r => m === 'all' || r.m === m).reduce((s, r) => s + Number(r.e.amount), 0);
     const shown = rows.slice(0, 300);
@@ -764,9 +813,11 @@
         <div style="flex:1; min-width:100px; border:1px solid var(--border, #33455c); border-radius:8px; padding:6px 10px;"><div style="color:var(--muted); font-size:0.75rem;">M-Pesa</div><b>${money(sum('mpesa'))}</b></div>
         <div style="flex:1; min-width:100px; border:1px solid var(--border, #33455c); border-radius:8px; padding:6px 10px;"><div style="color:var(--muted); font-size:0.75rem;">Total (${rows.length})</div><b>${money(sum('all'))}</b></div>
       </div>
+      ${canEdit && rows.length ? `<div id="pr-bar" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0; padding:6px 8px; border:1px dashed var(--border, #33455c); border-radius:8px;">${prBarHtml()}</div>` : ''}
       ${rows.length ? `<div style="overflow-x:auto; max-height:360px; overflow-y:auto;"><table>
-        <thead><tr><th>Date</th><th>Customer</th><th>Method</th><th>Amount</th>${canEdit ? '<th></th>' : ''}</tr></thead>
+        <thead><tr>${canEdit ? `<th><input type="checkbox" id="pr-all" title="Select all ${rows.length} matching" ${prSelected.size === rows.length ? 'checked' : ''} onchange="custPrAll(this.checked)"></th>` : ''}<th>Date</th><th>Customer</th><th>Method</th><th>Amount</th>${canEdit ? '<th></th>' : ''}</tr></thead>
         <tbody>${shown.map(r => `<tr>
+          ${canEdit ? `<td><input type="checkbox" ${prSelected.has(r.e.id) ? 'checked' : ''} onchange="custPrToggle('${r.e.id}', this.checked)"></td>` : ''}
           <td>${fmtDate(r.e.created_at)}</td>
           <td>${escapeHtml(r.a.name)}</td>
           <td style="font-weight:700; color:${r.m === 'mpesa' ? '#1a7f37' : 'inherit'};">${r.m === 'mpesa' ? 'M-Pesa' : 'Cash'}</td>
