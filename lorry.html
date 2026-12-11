@@ -92,8 +92,37 @@
 
     <div class="grid lorry-layout">
 
-      <!-- LEFT: customers + summaries -->
+      <!-- LEFT: customer accounts + summaries -->
       <div>
+        <div class="card" style="margin-top:18px;">
+          <h3 style="margin-top:0;">🗂 Download Summaries — one document per day</h3>
+          <p style="color:var(--muted); font-size:0.85rem; margin-top:-8px;">Pick a date and click Add. Repeat for every day you want, then download each day as its own summary PDF.</p>
+          <div class="report-toolbar">
+            <div class="field" style="max-width:170px;"><label>Date</label><input type="date" id="bulk-date"></div>
+            <div class="field"><button onclick="addBulkDate()">+ Add Date</button></div>
+            <div class="field"><button class="secondary" onclick="clearBulkDates()">Clear</button></div>
+          </div>
+          <div id="bulk-days"></div>
+          <div id="bulk-actions" style="display:none; gap:10px; flex-wrap:wrap; margin-top:12px;">
+            <button onclick="bulkDownloadFiles()">⬇️ Download each day as its own PDF</button>
+            <button class="secondary" onclick="bulkDownloadZip()">📦 Download all as one ZIP</button>
+            <button class="secondary" onclick="bulkPrint()">🖨 Print (one page per day)</button>
+          </div>
+          <p class="error-text" id="bulk-error" style="display:none;"></p>
+        </div>
+      </div>
+
+      <!-- RIGHT: transfers + past sales + profit report + weekly/period -->
+      <div>
+        <div class="card" id="issues-card" style="margin-bottom:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <h3 style="margin:0;">🚚 Shop → Lorry Transfers</h3>
+            <button class="secondary" onclick="loadLorryIssues()" style="font-size:0.8rem; padding:5px 10px;">Refresh</button>
+          </div>
+          <p style="color:var(--muted); font-size:0.85rem; margin:0 0 8px;">Stock sent from the shop to the lorry, newest first.</p>
+          <div id="issues-list" style="max-height:340px; overflow-y:auto;"><div class="empty-state">Loading...</div></div>
+        </div>
+
         <div class="card" id="backdate-card" style="margin-bottom:18px;">
           <h3 style="margin-top:0;">🕓 Add Past Lorry Sale</h3>
           <p style="color:var(--muted); font-size:0.85rem; margin-top:-8px;">Tick the products the lorry took out, enter how many came back, and set the price. Sold = Taken − Returned, and only the sold quantity appears in the Profit Report for the date chosen. <b>Store and lorry stock are not changed.</b></p>
@@ -116,61 +145,6 @@
           </div>
           <button onclick="addPastSales()" style="width:100%;">Save Selected as Past Sales</button>
           <p class="error-text" id="past-sale-error" style="display:none;"></p>
-        </div>
-
-
-        <div class="card" style="margin-top:18px;">
-          <h3 style="margin-top:0;">🗂 Download Summaries — one document per day</h3>
-          <p style="color:var(--muted); font-size:0.85rem; margin-top:-8px;">Pick a date and click Add. Repeat for every day you want, then download each day as its own summary PDF.</p>
-          <div class="report-toolbar">
-            <div class="field" style="max-width:170px;"><label>Date</label><input type="date" id="bulk-date"></div>
-            <div class="field"><button onclick="addBulkDate()">+ Add Date</button></div>
-            <div class="field"><button class="secondary" onclick="clearBulkDates()">Clear</button></div>
-          </div>
-          <div id="bulk-days"></div>
-          <div id="bulk-actions" style="display:none; gap:10px; flex-wrap:wrap; margin-top:12px;">
-            <button onclick="bulkDownloadFiles()">⬇️ Download each day as its own PDF</button>
-            <button class="secondary" onclick="bulkDownloadZip()">📦 Download all as one ZIP</button>
-            <button class="secondary" onclick="bulkPrint()">🖨 Print (one page per day)</button>
-          </div>
-          <p class="error-text" id="bulk-error" style="display:none;"></p>
-        </div>
-      </div>
-
-      <!-- RIGHT: Returns + profit report -->
-      <div>
-        <div class="card" id="returns-card" style="margin-bottom:18px;">
-          <h3 style="margin-top:0;">↩️ Returns</h3>
-          <p style="color:var(--muted); font-size:0.85rem; margin-top:-8px;">Record stock that came back from the lorry. Good stock goes back into store stock; damaged stock is written off. Every return is listed below.</p>
-          <div class="field">
-            <label>Product</label>
-            <input type="text" id="return-product-search" list="return-product-options" placeholder="Type to search product..." autocomplete="off">
-            <input type="hidden" id="return-product">
-            <datalist id="return-product-options"></datalist>
-          </div>
-          <div class="field"><label>Quantity</label><input type="number" id="return-qty" min="0.01" step="any" placeholder="e.g. 2"></div>
-          <div class="field">
-            <label>Condition</label>
-            <select id="return-condition">
-              <option value="good">Good — back into sellable store stock</option>
-              <option value="damaged">Damaged — write off, do not restock</option>
-            </select>
-          </div>
-          <div class="field"><label>Reason (optional)</label><input type="text" id="return-reason" placeholder="e.g. Unsold end of day, or how it got damaged"></div>
-          <button onclick="recordReturn()" style="width:100%;">Return to Store</button>
-          <p class="error-text" id="return-error" style="display:none;"></p>
-
-          <h4 style="margin:16px 0 6px;">Recent returns</h4>
-          <div id="returns-list" style="max-height:340px; overflow-y:auto;"><div class="empty-state">Loading...</div></div>
-        </div>
-
-        <div class="card" id="issues-card" style="margin-bottom:18px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <h3 style="margin:0;">🚚 Shop → Lorry Transfers</h3>
-            <button class="secondary" onclick="loadLorryIssues()" style="font-size:0.8rem; padding:5px 10px;">Refresh</button>
-          </div>
-          <p style="color:var(--muted); font-size:0.85rem; margin:0 0 8px;">Stock sent from the shop to the lorry, newest first.</p>
-          <div id="issues-list" style="max-height:340px; overflow-y:auto;"><div class="empty-state">Loading...</div></div>
         </div>
 
         <div class="card">
@@ -250,7 +224,6 @@
       document.getElementById('profit-report-date').addEventListener('change', loadProfitReport);
       await Promise.all([loadStoreProducts(), loadLorryStock()]);
       loadProfitReport();
-      loadReturns();
       loadLorryIssues();
     })();
 
@@ -281,20 +254,12 @@
     }
 
     function populateProductSelects() {
-      const returnDatalist = document.getElementById('return-product-options');
-      returnDatalist.innerHTML = storeProducts.map(p => `<option value="${escapeAttr(displayName(p))}">`).join('');
       renderPastList();
     }
 
     function findProductByName(typed) {
       return storeProducts.find(p => displayName(p) === typed);
     }
-
-    // ─── SEARCH: resolve typed product name for Record a Return ──
-    document.getElementById('return-product-search').addEventListener('input', (e) => {
-      const match = findProductByName(e.target.value.trim());
-      document.getElementById('return-product').value = match ? match.id : '';
-    });
 
     async function loadLorryStock() {
       if (!navigator.onLine) {
@@ -312,34 +277,6 @@
 
     // The Current Lorry Stock card was removed; kept as an empty hook because loadLorryStock() and lorry-customers.js call it
     function renderLorryStock() {}
-
-    // ─── RECORD RETURN (general end-of-route return — needs live connection) ──
-    async function recordReturn() {
-      const errorEl = document.getElementById('return-error');
-      errorEl.style.display = 'none';
-      const productId = document.getElementById('return-product').value;
-      const qty = parseFloat(document.getElementById('return-qty').value);
-      const condition = document.getElementById('return-condition').value;
-      const reason = document.getElementById('return-reason').value.trim();
-
-      if (!productId) { errorEl.textContent = 'Please select a product.'; errorEl.style.display = 'block'; return; }
-      if (!qty || qty <= 0) { errorEl.textContent = 'Please enter a valid quantity.'; errorEl.style.display = 'block'; return; }
-      if (!navigator.onLine) { errorEl.textContent = 'Recording a return needs internet (it updates live store stock).'; errorEl.style.display = 'block'; return; }
-
-      const { error } = await supabaseClient.rpc('record_store_return', {
-        p_store_product_id: productId, p_quantity: qty, p_reason: reason || null, p_staff_id: currentStaff.id, p_condition: condition
-      });
-      if (error) { errorEl.textContent = 'Error: ' + error.message; errorEl.style.display = 'block'; return; }
-
-      document.getElementById('return-product').value = '';
-      document.getElementById('return-product-search').value = '';
-      document.getElementById('return-qty').value = '';
-      document.getElementById('return-condition').value = 'good';
-      document.getElementById('return-reason').value = '';
-      await Promise.all([loadStoreProducts(), loadLorryStock()]);
-      await loadReturns();
-      alert(condition === 'good' ? '✅ Return recorded — stock is back in the store.' : '✅ Damaged stock recorded — written off, not added back to store stock.');
-    }
 
     // ─── SHOP → LORRY TRANSFERS: every load recorded in lorry_issues, newest first ──
     async function loadLorryIssues() {
@@ -363,38 +300,6 @@
                 <td>${escapeHtml(p ? displayName(p) : (r.product_name || '—'))}</td>
                 <td>${r.quantity}</td>
                 <td>${escapeHtml(r.notes || '—')}</td>
-              </tr>`;
-            }).join('')}
-          </tbody>
-        </table>`;
-    }
-
-    // ─── RETURNS LIST: every return recorded, newest first ──
-    async function loadReturns() {
-      const el = document.getElementById('returns-list');
-      if (!el) return;
-      if (!navigator.onLine) { el.innerHTML = '<div class="empty-state">The returns list needs internet.</div>'; return; }
-      const { data, error } = await supabaseClient
-        .from('lorry_returns').select('*').order('created_at', { ascending: false }).limit(50);
-      if (error) { el.innerHTML = `<div class="empty-state">Error loading returns: ${escapeHtml(error.message)}</div>`; return; }
-      if (!data || !data.length) { el.innerHTML = '<div class="empty-state">No returns recorded yet.</div>'; return; }
-
-      el.innerHTML = `
-        <table>
-          <thead><tr><th>Date</th><th>Product</th><th>Qty</th><th>Status</th><th>Reason</th></tr></thead>
-          <tbody>
-            ${data.map(r => {
-              const p = storeProducts.find(x => x.id === r.store_product_id);
-              const cond = r.condition || (r.damaged ? 'damaged' : '');
-              const status = cond === 'damaged' ? '<span style="color:#c0392b; font-weight:700;">Written off</span>'
-                : cond === 'good' ? '<span style="color:#1a7f37; font-weight:700;">Back in store</span>' : '—';
-              return `
-              <tr>
-                <td>${fmtStamp(r.created_at, true)}</td>
-                <td>${escapeHtml(p ? displayName(p) : (r.product_name || '—'))}</td>
-                <td>${r.quantity}</td>
-                <td>${status}</td>
-                <td>${escapeHtml(r.reason || r.notes || '—')}</td>
               </tr>`;
             }).join('')}
           </tbody>
