@@ -60,7 +60,7 @@
     </div>
     <div id="week-summary"></div>
 
-    <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border, #2a3b52);">
+    <div id="wk-add-block" style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border, #2a3b52);">
       <h4 style="margin-bottom:8px;">Add Expense</h4>
       <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
         <div class="field" style="min-width:130px;"><label>Date</label><input type="date" id="wk-exp-date"></div>
@@ -185,7 +185,7 @@
         ${box('Net Profit', money(net), col(net))}
       </div>`;
 
-    const canDelete = currentStaff && currentStaff.role === 'admin';
+    const canDelete = can('delete_entries');
     listEl.innerHTML = !expenses.length
       ? '<div class="empty-state">No expenses recorded for this week.</div>'
       : `<table>
@@ -258,6 +258,13 @@
       document.getElementById('week-date').value = todayDateInputValue();
       document.getElementById('wk-exp-date').value = todayDateInputValue();
       renderDayChecks();
+      // access switches (Staff page → Permissions)
+      if (!can('add_expenses')) document.getElementById('wk-add-block').style.display = 'none';
+      if (!can('view_profit')) {
+        ['week-summary', 'week-expenses'].forEach(id => { document.getElementById(id).style.display = 'none'; });
+        const tb = document.querySelector('#weekly-card .report-toolbar'); if (tb) tb.style.display = 'none';
+        if (!can('add_expenses')) card.style.display = 'none';
+      }
       loadWeekly();
     }
   }, 300);
