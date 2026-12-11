@@ -159,9 +159,9 @@
         <div class="field" style="flex:0; align-self:flex-end;"><button class="secondary" type="button" onclick="custPayReportClear()">Clear</button></div>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin:4px 0 6px;">
-        <button type="button" onclick="custPayDownload('cash')" style="padding:6px 12px;">⬇ Download Cash payments</button>
-        <button type="button" onclick="custPayDownload('mpesa')" class="secondary" style="padding:6px 12px;">⬇ Download M-Pesa payments</button>
-        <button type="button" onclick="custPayDownload('filtered')" class="secondary" style="padding:6px 12px;">⬇ Download what is shown</button>
+        <button type="button" onclick="custPayDownload('cash')" style="padding:6px 12px;">⬇ Download Cash payments (PDF)</button>
+        <button type="button" onclick="custPayDownload('mpesa')" class="secondary" style="padding:6px 12px;">⬇ Download M-Pesa payments (PDF)</button>
+        <button type="button" onclick="custPayDownload('filtered')" class="secondary" style="padding:6px 12px;">⬇ Download what is shown (PDF)</button>
       </div>
       <div id="pay-report-body"></div>
     </details>
@@ -919,10 +919,11 @@
         : '<div class="empty-state">No payments match.</div>'}`;
   };
 
-  // Download payments as a CSV file (opens in Excel / Google Sheets).
-  // 'cash' / 'mpesa' = that method only; 'filtered' = whatever the Method filter shows.
+  // Download payments as a PDF: Date | Customer | Method | Amount.
+  // 'cash' / 'mpesa' = a separate PDF for that method only; 'filtered' = whatever the Method filter shows.
   // The other filters (search, amount, dates) always apply.
   window.custPayDownload = function (which) {
+    if (!window.jspdf || !window.jspdf.jsPDF) { alert('The PDF library did not load. Check your internet connection and refresh the page.'); return; }
     const methodSel = document.getElementById('pr-method').value;
     const method = which === 'filtered' ? methodSel : which;
     const amtQ = digitsOf(document.getElementById('pr-amt').value);
@@ -939,31 +940,80 @@
       if (from && day < from) return;
       if (to && day > to) return;
       if (q && !(a.key.includes(q) || phoneMatches(a.phone, q))) return;
-      rows.push({ day, name: a.name, phone: a.phone || '', m, amount: Number(e.amount), at: e.created_at });
+      rows.push({ day, name: a.name, m, amount: Number(e.amount), at: e.created_at });
     }));
     if (!rows.length) { alert('No payments match, so there is nothing to download.'); return; }
     rows.sort((x, y) => new Date(x.at) - new Date(y.at));   // oldest first, like a statement
 
-    const esc = (v) => '"' + String(v).replace(/"/g, '""') + '"';
     const label = (m) => m === 'mpesa' ? 'M-Pesa' : 'Cash';
-    const lines = [['Date', 'Customer', 'Phone', 'Method', 'Amount (Ksh)'].map(esc).join(',')];
-    rows.forEach(r => lines.push([esc(r.day), esc(r.name), esc(r.phone), esc(label(r.m)), r.amount].join(',')));
+    const n = (v) => Math.round(v).toLocaleString('en-US');
     const cashTotal = rows.filter(r => r.m === 'cash').reduce((s, r) => s + r.amount, 0);
     const mpesaTotal = rows.filter(r => r.m === 'mpesa').reduce((s, r) => s + r.amount, 0);
-    lines.push('');
-    if (method !== 'mpesa') lines.push([esc('TOTAL CASH'), '', '', '', cashTotal].join(','));
-    if (method !== 'cash') lines.push([esc('TOTAL M-PESA'), '', '', '', mpesaTotal].join(','));
-    if (method === 'all') lines.push([esc('TOTAL'), '', '', '', cashTotal + mpesaTotal].join(','));
+    const title = method === 'cash' ? 'Cash Payments' : method === 'mpesa' ? 'M-Pesa Payments' : 'Cash & M-Pesa Payments';
+    const period = (from || to)
+      ? (from ? fmtDate(from + 'T12:00:00') : 'start') + ' to ' + (to ? fmtDate(to + 'T12:00:00') : 'today')
+      : 'All dates (' + fmtDate(rows[0].at) + ' to ' + fmtDate(rows[rows.length - 1].at) + ')';
 
-    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-    const name = (method === 'all' ? 'all' : method === 'mpesa' ? 'mpesa' : 'cash') + '-payments_' + todayDateInputValue() + '.csv';
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = name;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'pt', format: 'a4', orientation: 'portrait' });
+    const L = 40, R = 555, COL_DATE = L + 4, COL_CUST = 140, COL_METH = 360, COL_AMT = R - 4, ROW = 20, BOTTOM = 790;
+    let y = 50, page = 1;
+
+    const head = () => {
+      doc.setTextColor(0, 0, 0);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
+      doc.text('Thuku Store & Lorry', L, y); y += 22;
+      doc.setFontSize(13);
+      doc.text(title, L, y); y += 16;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+      doc.text(period, L, y); y += 20;
+      doc.setFillColor(230, 233, 238);
+      doc.rect(L, y - 14, R - L, ROW, 'F');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5);
+      doc.text('Date', COL_DATE, y);
+      doc.text('Customer', COL_CUST, y);
+      doc.text('Paid by', COL_METH, y);
+      doc.text('Amount (Ksh)', COL_AMT, y, { align: 'right' });
+      y += ROW;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5);
+    };
+    head();
+
+    rows.forEach((r, i) => {
+      if (y > BOTTOM - ROW) { doc.addPage(); page++; y = 50; head(); }
+      if (i % 2) { doc.setFillColor(246, 247, 249); doc.rect(L, y - 14, R - L, ROW, 'F'); }
+      doc.setFont('helvetica', 'normal');
+      doc.text(fmtDate(r.at), COL_DATE, y);
+      doc.text(doc.splitTextToSize(r.name, COL_METH - COL_CUST - 10)[0], COL_CUST, y);
+      doc.setFont('helvetica', 'bold');
+      doc.text(label(r.m), COL_METH, y);
+      doc.setFont('helvetica', 'normal');
+      doc.text(n(r.amount), COL_AMT, y, { align: 'right' });
+      y += ROW;
+    });
+
+    // totals
+    if (y > BOTTOM - 80) { doc.addPage(); page++; y = 50; }
+    y += 4;
+    doc.setLineWidth(1); doc.setDrawColor(0, 0, 0);
+    doc.line(L, y - 12, R, y - 12);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+    const totalLine = (txt, val) => { doc.text(txt, COL_DATE, y); doc.text(n(val), COL_AMT, y, { align: 'right' }); y += ROW; };
+    if (method !== 'mpesa') totalLine('Total Cash', cashTotal);
+    if (method !== 'cash') totalLine('Total M-Pesa', mpesaTotal);
+    if (method === 'all') totalLine('GRAND TOTAL', cashTotal + mpesaTotal);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+    doc.text(rows.length + ' payment' + (rows.length === 1 ? '' : 's'), COL_DATE, y);
+
+    // page numbers + printed stamp
+    const pages = doc.getNumberOfPages();
+    for (let p = 1; p <= pages; p++) {
+      doc.setPage(p); doc.setFontSize(8); doc.setFont('helvetica', 'normal');
+      doc.text('Printed ' + new Date().toLocaleString('en-KE'), L, 820);
+      doc.text('Page ' + p + ' of ' + pages, R, 820, { align: 'right' });
+    }
+
+    doc.save((method === 'all' ? 'all' : method === 'mpesa' ? 'mpesa' : 'cash') + '-payments_' + todayDateInputValue() + '.pdf');
   };
 
   // Change ONLY the payment method (cash <-> mpesa). Amount, date and balance are untouched.
