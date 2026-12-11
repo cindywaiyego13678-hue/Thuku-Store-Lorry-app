@@ -225,6 +225,7 @@
 
   <script src="js/offline-cache.js"></script>
   <script src="js/supabase-config.js"></script>
+  <script src="js/permissions.js"></script>
   <script src="js/lorry-offline-sync.js"></script>
   <script>
     let currentStaff = null;
@@ -241,7 +242,11 @@
       document.getElementById('past-sale-date').value = todayDateInputValue();
       document.getElementById('bulk-date').value = todayDateInputValue();
       renderBulkDates();
-      if (currentStaff.role === 'lorry_seller') document.getElementById('backdate-card').style.display = 'none';
+      if (!can('add_past_sales')) document.getElementById('backdate-card').style.display = 'none';
+      if (!can('view_profit')) {
+        const profitCard = document.getElementById('profit-report-date').closest('.card');
+        if (profitCard) profitCard.style.display = 'none';
+      }
       document.getElementById('profit-report-date').addEventListener('change', loadProfitReport);
       await Promise.all([loadStoreProducts(), loadLorryStock()]);
       loadProfitReport();
@@ -599,7 +604,7 @@
                 <span class="ledger-label">- ${escapeHtml(lbl)}</span>
                 <span class="ledger-calc">${s.quantity} x ${Math.round(Number(s.unit_price)).toLocaleString()}<span class="arrow">→</span>${Math.round(total).toLocaleString()}</span>
                 <span class="ledger-meta">${fmtStamp(s.created_at, multi)} · ${escapeHtml(s.customer_name || 'Walk-in')} · ${escapeHtml(s.payment_method || '—')}</span>
-                <span class="ledger-actions">${isAdmin ? `<button class="secondary" onclick="openEditSale('${s.id}')">Edit</button> <button class="secondary" onclick="deleteLorrySale('${s.id}')">Delete</button>` : ''}</span>
+                <span class="ledger-actions">${(can('edit_entries') ? `<button class="secondary" onclick="openEditSale('${s.id}')">Edit</button>` : '') + ' ' + (can('delete_entries') ? `<button class="secondary" onclick="deleteLorrySale('${s.id}')">Delete</button>` : '')}</span>
               </div>`;
           }).join('')}
           <div class="ledger-totals" style="grid-template-columns: minmax(170px, 1.3fr) 1fr 1fr auto;">
