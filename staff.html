@@ -64,8 +64,29 @@
     </div>
   </div>
 
+  <div id="perms-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:flex-start; justify-content:center; padding:16px; overflow-y:auto;">
+    <div class="card" style="width:100%; max-width:460px; margin:20px 0;">
+      <h3 style="margin-top:0;">🔐 Access for <span id="pm-name"></span></h3>
+      <div class="field"><label>Role</label>
+        <select id="pm-role" onchange="permsRoleChanged()">
+          <option value="lorry_seller">Lorry Seller</option>
+          <option value="store_staff">Store Staff</option>
+          <option value="admin">Admin — full access to everything</option>
+        </select></div>
+      <p id="pm-admin-note" style="display:none; font-size:0.85rem; color:var(--muted);">Admins always have every switch on and can open the Staff page.</p>
+      <div id="pm-switches"></div>
+      <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+        <button id="pm-save" style="flex:1;" onclick="permsSave()">Save access</button>
+        <button class="secondary" style="flex:1;" onclick="permsClose()">Cancel</button>
+      </div>
+      <button class="secondary" style="width:100%; margin-top:8px;" onclick="permsReset()">Reset to this role's defaults</button>
+      <p class="error-text" id="pm-err" style="display:none;"></p>
+    </div>
+  </div>
+
   <script src="js/offline-cache.js"></script>
   <script src="js/supabase-config.js"></script>
+  <script src="js/permissions.js"></script>
   <script>
     let currentStaff = null;
     let allStaff = [];
@@ -141,10 +162,11 @@
             ${allStaff.map(s => `
               <tr>
                 <td>${escapeHtml(s.full_name)}</td>
-                <td><span class="badge in_stock">${ROLE_LABELS[s.role] || s.role}</span></td>
+                <td><span class="badge in_stock">${ROLE_LABELS[s.role] || s.role}</span>${s.role !== 'admin' && s.permissions && Object.keys(s.permissions).length ? ' <span class="badge low">custom access</span>' : ''}</td>
                 <td>${s.is_active ? '<span class="badge in_stock">active</span>' : '<span class="badge low">inactive</span>'}</td>
                 <td style="display:flex; gap:6px;">
                   ${s.id !== currentStaff.id ? `
+                    <button style="padding:6px 10px; font-size:0.8rem;" onclick='openPerms(${JSON.stringify(s.id)})'>Access</button>
                     <button class="secondary" style="padding:6px 10px; font-size:0.8rem;" onclick='toggleActive(${JSON.stringify(s.id)}, ${s.is_active})'>${s.is_active ? 'Deactivate' : 'Reactivate'}</button>
                     <button class="danger" style="padding:6px 10px; font-size:0.8rem;" onclick='deleteStaff(${JSON.stringify(s.id)}, ${JSON.stringify(s.full_name)})'>Delete</button>
                   ` : '<span style="color:var(--muted); font-size:0.8rem;">You</span>'}
@@ -152,6 +174,77 @@
               </tr>`).join('')}
           </tbody>
         </table>`;
+    }
+
+    // ─── ACCESS SWITCHES ───
+    let permsStaffId = null;
+
+    function permsDraw(values, isAdmin) {
+      document.getElementById('pm-admin-note').style.display = isAdmin ? 'block' : 'none';
+      document.getElementById('pm-switches').innerHTML = PERMISSIONS.map(p => `
+        <label style="display:flex; align-items:flex-start; gap:10px; padding:8px 0; border-bottom:1px solid var(--border, #e2e6ea); cursor:${isAdmin ? 'default' : 'pointer'};">
+          <input type="checkbox" data-perm="${p.key}" ${values[p.key] ? 'checked' : ''} ${isAdmin ? 'disabled' : ''} style="margin-top:3px;">
+          <span><b>${escapeHtml(p.label)}</b><br><small style="color:var(--muted);">${escapeHtml(p.hint)}</small></span>
+        </label>`).join('');
+    }
+
+    function openPerms(id) {
+      const s = allStaff.find(x => x.id === id);
+      if (!s) return;
+      permsStaffId = id;
+      document.getElementById('pm-name').textContent = s.full_name;
+      document.getElementById('pm-role').value = s.role;
+      document.getElementById('pm-err').style.display = 'none';
+      const values = {};
+      PERMISSIONS.forEach(p => { values[p.key] = can(p.key, s); });
+      permsDraw(values, s.role === 'admin');
+      document.getElementById('perms-modal').style.display = 'flex';
+    }
+
+    function permsClose() {
+      document.getElementById('perms-modal').style.display = 'none';
+      permsStaffId = null;
+    }
+
+    // changing the role starts the switches from that role's defaults
+    function permsRoleChanged() {
+      const role = document.getElementById('pm-role').value;
+      permsDraw(roleDefaults(role), role === 'admin');
+    }
+
+    function permsReset() { permsRoleChanged(); }
+
+    async function permsSave() {
+      const errEl = document.getElementById('pm-err');
+      errEl.style.display = 'none';
+      const s = allStaff.find(x => x.id === permsStaffId);
+      if (!s) return;
+      const role = document.getElementById('pm-role').value;
+      const permissions = {};
+      if (role !== 'admin') {
+        document.querySelectorAll('#pm-switches input[data-perm]').forEach(i => { permissions[i.dataset.perm] = i.checked; });
+      }
+      if (role !== s.role && !confirm(`Change ${s.full_name}'s role to ${ROLE_LABELS[role]}?`)) return;
+
+      const btn = document.getElementById('pm-save');
+      btn.disabled = true; btn.textContent = 'Saving...';
+      const { data, error } = await supabaseClient.from('staff')
+        .update({ role, permissions }).eq('id', permsStaffId).select('id');
+      btn.disabled = false; btn.textContent = 'Save access';
+
+      if (error) {
+        errEl.textContent = /permissions/i.test(error.message) && /column/i.test(error.message)
+          ? 'The database is not ready yet — run staff_permissions.sql in Supabase first.' : error.message;
+        errEl.style.display = 'block';
+        return;
+      }
+      if (!data || !data.length) {
+        errEl.textContent = 'Nothing was saved (the database blocked the change). Check the UPDATE policy on the staff table.';
+        errEl.style.display = 'block';
+        return;
+      }
+      permsClose();
+      await loadStaff();
     }
 
     async function addStaff() {
