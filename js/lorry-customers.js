@@ -30,6 +30,7 @@
 
   const money = (n) => 'Ksh ' + Math.round(Number(n) || 0).toLocaleString();
   // balance > 0 = owes, balance < 0 = customer has paid in advance
+  const ceDis = () => (can('edit_entries') ? '' : 'disabled');
   const creditText = (n) => n < 0 ? 'Advance ' + money(-n) : money(n);
   const leftText = (n) => n > 0 ? money(n) + ' still owed' : (n < 0 ? 'advance ' + money(-n) : 'account cleared');
   const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -156,6 +157,11 @@
         <div class="field" style="flex:1; min-width:130px;"><label>Cash / M-Pesa table by</label>
           <select id="pr-group" onchange="custPayReport()"><option value="daycust">Day &amp; customer</option><option value="day">Day</option><option value="month">Month</option><option value="customer">Customer</option></select></div>
         <div class="field" style="flex:0; align-self:flex-end;"><button class="secondary" type="button" onclick="custPayReportClear()">Clear</button></div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin:4px 0 6px;">
+        <button type="button" onclick="custPayDownload('cash')" style="padding:6px 12px;">⬇ Download Cash payments</button>
+        <button type="button" onclick="custPayDownload('mpesa')" class="secondary" style="padding:6px 12px;">⬇ Download M-Pesa payments</button>
+        <button type="button" onclick="custPayDownload('filtered')" class="secondary" style="padding:6px 12px;">⬇ Download what is shown</button>
       </div>
       <div id="pay-report-body"></div>
     </details>
@@ -524,10 +530,10 @@
       const isDel = e.entry_type === 'delivery';
       return `<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid var(--border, #33455c);">
         <span style="min-width:120px; font-weight:700;">${isDel ? 'Order' : 'Payment'}${isDel && e.items && e.items.length ? ' <small style="font-weight:400;">(product list stays)</small>' : ''}</span>
-        <input type="number" id="cde-amt-${e.id}" value="${e.amount}" min="0" step="any" style="width:120px;">
-        <input type="date" id="cde-date-${e.id}" value="${localISO(new Date(e.created_at))}" style="width:150px;">
-        ${isDel ? '' : `<select id="cde-via-${e.id}"><option value="cash"${e.method === 'mpesa' ? '' : ' selected'}>Cash</option><option value="mpesa"${e.method === 'mpesa' ? ' selected' : ''}>M-Pesa</option></select>`}
-        <button class="secondary" onclick="custDeleteEntry('${e.id}')">Delete</button>
+        <input type="number" id="cde-amt-${e.id}" value="${e.amount}" min="0" step="any" style="width:120px;" ${ceDis()}>
+        <input type="date" id="cde-date-${e.id}" value="${localISO(new Date(e.created_at))}" style="width:150px;" ${ceDis()}>
+        ${isDel ? '' : `<select id="cde-via-${e.id}" ${ceDis()}><option value="cash"${e.method === 'mpesa' ? '' : ' selected'}>Cash</option><option value="mpesa"${e.method === 'mpesa' ? ' selected' : ''}>M-Pesa</option></select>`}
+        ${can('delete_entries') ? `<button class="secondary" onclick="custDeleteEntry('${e.id}')">Delete</button>` : ''}
       </div>`;
     }).join('');
     return `<div id="cust-day-box" style="border:2px solid var(--border, #33455c); border-radius:8px; padding:10px; margin-top:10px;">
@@ -535,7 +541,7 @@
       <div style="color:var(--muted); font-size:0.8rem; margin-bottom:6px;">Change the amount or the date and press Save. Entered twice by mistake? Delete the extra entry.</div>
       ${rows}
       <div style="display:flex; gap:10px; margin-top:10px;">
-        <button onclick="custSaveDay('${openDay}')" style="flex:1;">Save changes</button>
+        ${can('edit_entries') ? `<button onclick="custSaveDay('${openDay}')" style="flex:1;">Save changes</button>` : ''}
         <button class="secondary" onclick="custToggleDay('')" style="flex:1;">Close</button>
       </div>
     </div>`;
@@ -587,7 +593,10 @@
   };
 
   function detailHtml(a) {
-    const canDelete = currentStaff && currentStaff.role === 'admin';
+    const canEditE = can('edit_entries'), canDel = can('delete_entries');
+    const canDelete = canEditE || canDel;   // may open the Fix panel / entry list
+    const entryBtns = (id) => (canEditE ? `<button class="secondary" onclick="custEditEntry('${id}')">✎</button>` : '') + ' ' +
+      (canDel ? `<button class="secondary" onclick="custDeleteEntry('${id}')">✕</button>` : '');
     const tl = timeline(a);
     const days = dailyRows(tl);
     const pays = a.entries.filter(e => e.entry_type === 'payment');
@@ -615,7 +624,7 @@
       <td>${fmtDate(e.created_at)}</td><td>${e.method === 'mpesa' ? 'M-Pesa' : 'Cash'}</td>
       <td style="color:#1a7f37; font-weight:700;">−${money(e.amount)}</td><td>${creditText(before)}</td>
       <td style="font-weight:700;">${creditText(after)}</td>
-      ${canDelete ? `<td style="white-space:nowrap;"><button class="secondary" onclick="custEditEntry('${e.id}')">✎</button> <button class="secondary" onclick="custDeleteEntry('${e.id}')">✕</button></td>` : ''}</tr>`).join('');
+      ${canDelete ? `<td style="white-space:nowrap;">${entryBtns(e.id)}</td>` : ''}</tr>`).join('');
 
     // The payment form is always shown, so an advance can also be recorded on a cleared account
     const payForm = `
@@ -631,10 +640,10 @@
       <button onclick="custPayCredit()" style="width:100%;">Record Credit Payment</button>
       <p class="error-text" id="cp-err" style="display:none;"></p>`;
 
-    const allEntries = canDelete ? `<details style="margin-top:10px;"><summary style="cursor:pointer; color:var(--muted); font-size:0.85rem;">All entries (admin — edit or delete a wrong entry)</summary>
+    const allEntries = canDelete ? `<details style="margin-top:10px;"><summary style="cursor:pointer; color:var(--muted); font-size:0.85rem;">All entries (edit or delete a wrong entry)</summary>
       <table style="margin-top:6px;"><tbody>${tl.map(({ e }) => `<tr>
         <td>${fmtDate(e.created_at)}</td><td>${e.entry_type === 'delivery' ? 'Order' : 'Paid ' + (e.method === 'mpesa' ? 'M-Pesa' : 'Cash')}</td><td>${money(e.amount)}</td>
-        <td style="white-space:nowrap;"><button class="secondary" onclick="custEditEntry('${e.id}')">✎</button> <button class="secondary" onclick="custDeleteEntry('${e.id}')">✕</button></td></tr>`).join('')}</tbody></table></details>` : '';
+        <td style="white-space:nowrap;">${entryBtns(e.id)}</td></tr>`).join('')}</tbody></table></details>` : '';
 
     // Contact details shown under the customer's name
     const contact = [
@@ -670,7 +679,7 @@
           <div style="color:var(--muted); font-size:0.8rem;">${contact || 'No phone or location saved yet'}</div>
           ${notesLine}
         </div>
-        <button class="secondary" onclick="custToggleEdit()" style="white-space:nowrap;">✏️ Edit</button>
+        ${can('manage_customers') ? `<button class="secondary" onclick="custToggleEdit()" style="white-space:nowrap;">✏️ Edit</button>` : ''}
       </div>
       ${editForm}
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
@@ -837,7 +846,7 @@
     const amtQ = digitsOf(document.getElementById('pr-amt').value);
     const q = document.getElementById('pr-q').value.trim().toLowerCase();
     const from = document.getElementById('pr-from').value, to = document.getElementById('pr-to').value;
-    const canEdit = currentStaff && currentStaff.role === 'admin';
+    const canEdit = can('switch_method');
 
     const rows = [];
     accounts.forEach(a => a.entries.forEach(e => {
@@ -908,6 +917,53 @@
           ${canEdit ? `<td><button class="secondary" style="padding:4px 8px; font-size:0.8rem; white-space:nowrap;" onclick="custSwitchMethod('${r.e.id}')">→ ${r.m === 'mpesa' ? 'Cash' : 'M-Pesa'}</button></td>` : ''}</tr>`).join('')}</tbody></table></div>
         ${rows.length > shown.length ? `<div style="color:var(--muted); font-size:0.8rem; margin-top:4px;">Showing the newest ${shown.length} of ${rows.length}. Narrow the filters to see the rest (totals above cover all ${rows.length}).</div>` : ''}`
         : '<div class="empty-state">No payments match.</div>'}`;
+  };
+
+  // Download payments as a CSV file (opens in Excel / Google Sheets).
+  // 'cash' / 'mpesa' = that method only; 'filtered' = whatever the Method filter shows.
+  // The other filters (search, amount, dates) always apply.
+  window.custPayDownload = function (which) {
+    const methodSel = document.getElementById('pr-method').value;
+    const method = which === 'filtered' ? methodSel : which;
+    const amtQ = digitsOf(document.getElementById('pr-amt').value);
+    const q = document.getElementById('pr-q').value.trim().toLowerCase();
+    const from = document.getElementById('pr-from').value, to = document.getElementById('pr-to').value;
+
+    const rows = [];
+    accounts.forEach(a => a.entries.forEach(e => {
+      if (e.entry_type !== 'payment') return;
+      const m = e.method === 'mpesa' ? 'mpesa' : 'cash';
+      const day = localISO(new Date(e.created_at));
+      if (method !== 'all' && m !== method) return;
+      if (amtQ && !String(Math.round(Number(e.amount))).includes(amtQ)) return;
+      if (from && day < from) return;
+      if (to && day > to) return;
+      if (q && !(a.key.includes(q) || phoneMatches(a.phone, q))) return;
+      rows.push({ day, name: a.name, phone: a.phone || '', m, amount: Number(e.amount), at: e.created_at });
+    }));
+    if (!rows.length) { alert('No payments match, so there is nothing to download.'); return; }
+    rows.sort((x, y) => new Date(x.at) - new Date(y.at));   // oldest first, like a statement
+
+    const esc = (v) => '"' + String(v).replace(/"/g, '""') + '"';
+    const label = (m) => m === 'mpesa' ? 'M-Pesa' : 'Cash';
+    const lines = [['Date', 'Customer', 'Phone', 'Method', 'Amount (Ksh)'].map(esc).join(',')];
+    rows.forEach(r => lines.push([esc(r.day), esc(r.name), esc(r.phone), esc(label(r.m)), r.amount].join(',')));
+    const cashTotal = rows.filter(r => r.m === 'cash').reduce((s, r) => s + r.amount, 0);
+    const mpesaTotal = rows.filter(r => r.m === 'mpesa').reduce((s, r) => s + r.amount, 0);
+    lines.push('');
+    if (method !== 'mpesa') lines.push([esc('TOTAL CASH'), '', '', '', cashTotal].join(','));
+    if (method !== 'cash') lines.push([esc('TOTAL M-PESA'), '', '', '', mpesaTotal].join(','));
+    if (method === 'all') lines.push([esc('TOTAL'), '', '', '', cashTotal + mpesaTotal].join(','));
+
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const name = (method === 'all' ? 'all' : method === 'mpesa' ? 'mpesa' : 'cash') + '-payments_' + todayDateInputValue() + '.csv';
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
   };
 
   // Change ONLY the payment method (cash <-> mpesa). Amount, date and balance are untouched.
@@ -1210,6 +1266,14 @@
   window.renderLorryStock = function () { if (origRender) origRender.apply(this, arguments); renderItems(); };
 
   const wait = setInterval(() => {
-    if (typeof currentStaff !== 'undefined' && currentStaff) { clearInterval(wait); loadCustomers(); }
+    if (typeof currentStaff !== 'undefined' && currentStaff) {
+      clearInterval(wait);
+      if (!can('add_past_records')) {
+        const b = document.querySelector('#customers-card [onclick="custTogglePast()"]');
+        if (b) b.style.display = 'none';
+        const f = document.getElementById('cust-past'); if (f) f.remove();
+      }
+      loadCustomers();
+    }
   }, 300);
 })();
