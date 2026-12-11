@@ -23,7 +23,7 @@
       <div id="login-form">
         <div class="field">
           <label>Email</label>
-          <input type="email" id="email" name="thuku-email" placeholder="you@thuku.com" autocomplete="off" autocapitalize="none" spellcheck="false" readonly onfocus="this.removeAttribute('readonly')">
+          <input type="email" id="email" name="thuku-email" placeholder="you@thuku.com" autocomplete="email" autocapitalize="none" spellcheck="false">
         </div>
         <div class="field">
           <label>Password</label>
@@ -52,6 +52,15 @@
         }
       }
     })();
+
+    // Remember the email on this device (the password is never stored — you type it each time)
+    try {
+      const savedEmail = localStorage.getItem('thuku_login_email');
+      if (savedEmail) {
+        document.getElementById('email').value = savedEmail;
+        document.getElementById('password').focus();
+      }
+    } catch (e) {}
 
     document.getElementById('login-btn').addEventListener('click', login);
     document.getElementById('password').addEventListener('keydown', (e) => {
@@ -82,6 +91,8 @@
         btn.textContent = 'Sign In';
         return;
       }
+
+      try { localStorage.setItem('thuku_login_email', email); } catch (e) {}
 
       const staff = await getCurrentStaff();
       if (!staff) {
