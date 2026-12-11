@@ -63,6 +63,12 @@ async function requireAuth(allowedRoles = null) {
 }
 
 async function logout() {
-  await supabaseClient.auth.signOut();
+  try { await supabaseClient.auth.signOut(); } catch (e) { console.warn('Sign out failed', e); }
+  // Make sure nothing of the old login stays in this browser, even if sign-out could not reach the server
+  try {
+    Object.keys(localStorage).forEach(k => {
+      if (k.startsWith('sb-') || k.indexOf('staff_profile_') !== -1) localStorage.removeItem(k);
+    });
+  } catch (e) { /* storage unavailable */ }
   window.location.href = 'index.html';
 }
